@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
@@ -57,6 +58,13 @@ class Settings:
     whisper_beam_size: int = 1
     whisper_cpu_threads: int = 0
     preload_models: bool = True
+    local_fastpath_enabled: bool = True
+    local_timezone: str = "Europe/London"
+    ha_url: str = ""
+    ha_token: str = ""
+    ha_status_entity: str = ""
+    ha_battery_entity: str = ""
+    ha_temperature_entity: str = ""
 
     @property
     def callback_auth_required(self) -> bool:
@@ -76,6 +84,11 @@ def load_settings() -> Settings:
     whisper_cpu_threads = _env_int("WHISPER_CPU_THREADS", 0)
     if whisper_cpu_threads < 0:
         raise ValueError("WHISPER_CPU_THREADS must be >= 0")
+    local_timezone = _env("LOCAL_TIMEZONE", "Europe/London") or "Europe/London"
+    try:
+        ZoneInfo(local_timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"LOCAL_TIMEZONE is not a valid IANA timezone: {local_timezone!r}") from exc
     return Settings(
         host=_env("HOST", "0.0.0.0"),
         port=_env_int("PORT", 3016),
@@ -96,4 +109,11 @@ def load_settings() -> Settings:
         whisper_beam_size=whisper_beam_size,
         whisper_cpu_threads=whisper_cpu_threads,
         preload_models=_env_bool("PRELOAD_MODELS", True),
+        local_fastpath_enabled=_env_bool("LOCAL_FASTPATH_ENABLED", True),
+        local_timezone=local_timezone,
+        ha_url=_env("HA_URL"),
+        ha_token=_env("HA_TOKEN"),
+        ha_status_entity=_env("HA_STATUS_ENTITY"),
+        ha_battery_entity=_env("HA_BATTERY_ENTITY"),
+        ha_temperature_entity=_env("HA_TEMPERATURE_ENTITY"),
     )

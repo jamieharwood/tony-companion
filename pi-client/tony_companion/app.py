@@ -1,4 +1,4 @@
-"""Main 60 FPS desk companion loop."""
+"""Main desk companion loop. Avatar FPS defaults to 30 on the Pi 3."""
 
 from __future__ import annotations
 
@@ -67,6 +67,11 @@ class CompanionApp:
         self._record_thread: threading.Thread | None = None
         self._play_thread: threading.Thread | None = None
         self._chunks: list[bytes] = []
+        self._speech_queue: list[dict[str, Any]] = []
+        self._speech_playing = False
+        self._speech_final = False
+        self._speech_lock = threading.Lock()
+        self._speech_generation = 0
 
     def start_recording(self) -> None:
         if self.muted or self.recording or self.state in {"thinking", "speaking"}:
@@ -114,6 +119,7 @@ class CompanionApp:
             if self.audio:
                 self.audio.stop_playback()
             if self.state == "speaking":
+                self._clear_speech_queue()
                 self._finish_speaking()
 
     def handle_tap(self, x: int, y: int) -> str | None:
@@ -139,7 +145,12 @@ class CompanionApp:
             if kind == "connection":
                 self.connected = bool(message.get("connected"))
             elif kind == "state":
-                self.state = str(message.get("state") or self.state)
+                new_state = str(message.get("state") or self.state)
+                if new_state == "idle" and self._speech_active():
+                    if message.get("mood"):
+                        self.mood = str(message["mood"])
+                    continue
+                self.state = new_state
                 if message.get("mood"):
                     self.mood = str(message["mood"])
                 if message.get("message") and self.state == "error":
@@ -200,10 +211,19 @@ class CompanionApp:
             elif self.audio is not None:
                 self.audio.stop_capture()
 
-    def _handle_reply(self, message: dict[str, Any]) -> None:
-        self.caption = str(message.get("text") or "")
-        self.mood = str(message.get("mood") or "neutral")
-        self.state = "speaking"
+    def _speech_active(self) -> bool:
+        with self._speech_lock:
+            return self._speech_playing or bool(self._speech_queue) or (
+                self.state == "speaking" and not self._speech_final
+            )
+
+    def _normalize_reply_chunk(self, message: dict[str, Any]) -> dict[str, Any]:
+        chunk_count = int(message.get("chunk_count") or 1)
+        chunk_index = int(message.get("chunk_index") or 0)
+        if "final" in message:
+            final = bool(message.get("final"))
+        else:
+            final = chunk_count <= 1 or chunk_index >= chunk_count - 1
         audio_b64 = message.get("audio_b64") or ""
         wav_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
         envelope = list(message.get("envelope") or [])
@@ -211,25 +231,89 @@ class CompanionApp:
             samples, sample_rate = decode_wav(wav_bytes)
             pcm = (samples * 32767.0).astype("int16").tobytes()
             envelope = pcm16_rms_envelope(pcm, sample_rate)
-        self.envelope = envelope or [0.0]
+        return {
+            "text": str(message.get("text") or ""),
+            "reply_text": str(message.get("reply_text") or message.get("text") or ""),
+            "mood": str(message.get("mood") or "neutral"),
+            "envelope": envelope or [0.0],
+            "wav_bytes": wav_bytes,
+            "final": final,
+        }
+
+    def _handle_reply(self, message: dict[str, Any]) -> None:
+        chunk = self._normalize_reply_chunk(message)
+        with self._speech_lock:
+            self.caption = chunk["reply_text"] or chunk["text"]
+            self.mood = chunk["mood"]
+            self.state = "speaking"
+            if chunk["final"]:
+                self._speech_final = True
+            self._speech_queue.append(chunk)
+            should_start = not self._speech_playing
+            if should_start:
+                self._speech_playing = True
+        if should_start:
+            self._play_next_speech_chunk()
+
+    def _play_next_speech_chunk(self) -> None:
+        with self._speech_lock:
+            if not self._speech_queue:
+                self._speech_playing = False
+                finished = self._speech_final
+            else:
+                chunk = self._speech_queue.pop(0)
+                finished = False
+                self._speech_playing = True
+        if finished:
+            self._finish_speaking()
+            return
+        if not self._speech_playing:
+            self.amplitude = 0.0
+            return
+        self._begin_speech_chunk(chunk)
+
+    def _begin_speech_chunk(self, chunk: dict[str, Any]) -> None:
+        self.envelope = list(chunk.get("envelope") or [0.0])
         self.envelope_started = time.monotonic()
+        wav_bytes = chunk.get("wav_bytes") or b""
+        generation = self._speech_generation
         if self.config.demo or not wav_bytes or self.speaker_muted:
             duration = len(self.envelope) / 30.0
-            threading.Timer(duration, self._finish_speaking).start()
+            threading.Timer(duration, self._on_speech_chunk_finished, args=(generation,)).start()
             return
-        self._play_thread = threading.Thread(target=self._play_wav, args=(wav_bytes,), daemon=True)
+        self._play_thread = threading.Thread(
+            target=self._play_wav,
+            args=(wav_bytes, generation),
+            daemon=True,
+        )
         self._play_thread.start()
 
-    def _play_wav(self, wav_bytes: bytes) -> None:
+    def _play_wav(self, wav_bytes: bytes, generation: int) -> None:
         try:
             if self.speaker_muted:
                 return
             if self.audio:
                 self.audio.play_wav(wav_bytes)
         finally:
-            self._finish_speaking()
+            self._on_speech_chunk_finished(generation)
+
+    def _on_speech_chunk_finished(self, generation: int | None = None) -> None:
+        if generation is not None and generation != self._speech_generation:
+            return
+        self._play_next_speech_chunk()
+
+    def _clear_speech_queue(self) -> None:
+        with self._speech_lock:
+            self._speech_generation += 1
+            self._speech_queue.clear()
+            self._speech_playing = False
+            self._speech_final = True
 
     def _finish_speaking(self) -> None:
+        with self._speech_lock:
+            self._speech_playing = False
+            self._speech_queue.clear()
+            self._speech_final = False
         self.state = "idle"
         self.amplitude = 0.0
         if not self.caption:
