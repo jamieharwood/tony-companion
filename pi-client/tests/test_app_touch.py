@@ -3,7 +3,7 @@ from pathlib import Path
 from tony_companion.app import CompanionApp
 from tony_companion.config import load_config
 from tony_companion.ui.display import logical_to_native, native_to_logical
-from tony_companion.ui.layout import SPEAKER_MUTE_RECT
+from tony_companion.ui.layout import SPEAKER_MUTE_RECT, TALK_RECT
 
 
 def test_touch_toggles_style_mute_and_talk(tmp_path: Path, monkeypatch):
@@ -18,7 +18,8 @@ def test_touch_toggles_style_mute_and_talk(tmp_path: Path, monkeypatch):
     app.muted = False
     assert app.handle_tap(400, 214) == "avatar"
     assert app.recording is True
-    app.handle_tap(400, 440)
+    talk_x, talk_y, talk_w, talk_h = TALK_RECT
+    app.handle_tap(talk_x + talk_w // 2, talk_y + talk_h // 2)
     assert app.recording is False
 
 

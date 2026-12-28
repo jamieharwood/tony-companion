@@ -43,5 +43,5 @@ def test_hyperpixel_corners_map_to_landscape_ui():
     assert native_to_logical(479, 0, 480, 800, 90) == (0, 0)
     assert native_to_logical(0, 0, 480, 800, 90) == (0, 479)
     # Talk button centre on the logical 800×480 UI.
-    talk_native = logical_to_native(400, 440, 480, 800, 90)
-    assert native_to_logical(*talk_native, 480, 800, 90) == (400, 440)
+    talk_native = logical_to_native(533, 441, 480, 800, 90)
+    assert native_to_logical(*talk_native, 480, 800, 90) == (533, 441)
