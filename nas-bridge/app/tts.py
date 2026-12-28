@@ -25,10 +25,20 @@ class TTSEngine(ABC):
         """Return (wav_bytes, sample_rate)."""
         raise NotImplementedError
 
+    def preload(self) -> None:
+        """Load and warm the engine. Fake engines leave this as a no-op."""
+        return None
+
 
 class FakeTTS(TTSEngine):
     name = "fake"
     sample_rate = 16000
+
+    def __init__(self) -> None:
+        self.preload_calls = 0
+
+    def preload(self) -> None:
+        self.preload_calls += 1
 
     def synthesize(self, text: str) -> tuple[bytes, int]:
         duration = min(2.4, max(0.45, 0.08 * max(1, len(text.split()))))
@@ -68,6 +78,10 @@ class PiperTTS(TTSEngine):
         self._voice = PiperVoice.load(str(onnx_path), config_path=str(json_path))
         self.sample_rate = int(getattr(self._voice.config, "sample_rate", 22050))
         return self._voice
+
+    def preload(self) -> None:
+        self._load()
+        self.synthesize("Ready.")
 
     def synthesize(self, text: str) -> tuple[bytes, int]:
         spoken = (text or "").strip() or "I have nothing to say."

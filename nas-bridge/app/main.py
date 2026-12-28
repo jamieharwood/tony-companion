@@ -6,7 +6,9 @@ import asyncio
 import base64
 import json
 import logging
+import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,19 +27,73 @@ logger = logging.getLogger("tony.bridge")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+def _configure_logging() -> None:
+    if logger.handlers:
+        logger.setLevel(logging.INFO)
+        logger.propagate = True
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = True
+
+
+def _elapsed_ms(started: float) -> float:
+    return (time.perf_counter() - started) * 1000.0
+
+
+def _should_preload(engine_name: str) -> bool:
+    return engine_name != "fake"
+
+
+def _preload_engines(settings: Settings, stt_engine: STTEngine, tts_engine: TTSEngine) -> None:
+    if not settings.preload_models:
+        logger.info("Skipping model preload because PRELOAD_MODELS is false")
+        return
+    if _should_preload(stt_engine.name):
+        started = time.perf_counter()
+        logger.info(
+            "Preloading STT engine=%s model=%s device=%s compute_type=%s cpu_threads=%s beam_size=%s",
+            stt_engine.name,
+            settings.whisper_model,
+            settings.whisper_device,
+            settings.whisper_compute_type,
+            settings.whisper_cpu_threads,
+            settings.whisper_beam_size,
+        )
+        stt_engine.preload()
+        logger.info("STT preload complete in %.1f ms", _elapsed_ms(started))
+    else:
+        logger.info("Skipping STT preload for fake engine")
+    if _should_preload(tts_engine.name):
+        started = time.perf_counter()
+        logger.info("Preloading TTS engine=%s voice=%s", tts_engine.name, settings.piper_voice)
+        tts_engine.preload()
+        logger.info("TTS preload complete in %.1f ms", _elapsed_ms(started))
+    else:
+        logger.info("Skipping TTS preload for fake engine")
+
+
 def create_app(
     settings: Settings | None = None,
     stt: STTEngine | None = None,
     tts: TTSEngine | None = None,
     webhook_poster=None,
 ) -> FastAPI:
+    _configure_logging()
     settings = settings or load_settings()
     stt_engine = stt or build_stt(settings)
     tts_engine = tts or build_tts(settings)
     poster = webhook_poster or post_tony_webhook
     state = BridgeState(recent_limit=settings.recent_turns_limit)
 
-    app = FastAPI(title="Tony Desk Companion Bridge", version="1.0.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await asyncio.to_thread(_preload_engines, settings, stt_engine, tts_engine)
+        yield
+
+    app = FastAPI(title="Tony Desk Companion Bridge", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.stt = stt_engine
     app.state.tts = tts_engine
@@ -55,6 +111,11 @@ def create_app(
             "stt_engine": stt_engine.name,
             "tts_engine": tts_engine.name,
             "whisper_model": settings.whisper_model,
+            "whisper_device": settings.whisper_device,
+            "whisper_compute_type": settings.whisper_compute_type,
+            "whisper_beam_size": settings.whisper_beam_size,
+            "whisper_cpu_threads": settings.whisper_cpu_threads,
+            "preload_models": settings.preload_models,
             "piper_voice": settings.piper_voice,
             "pending_turns": len(state.pending),
         }
@@ -131,7 +192,15 @@ def create_app(
             pending.future.set_result({"reply": reply, "mood": mood, "request_id": request_id})
             return JSONResponse({"status": "matched", "request_id": request_id})
 
+        tts_started = time.perf_counter()
         reply_message = await synthesize_reply(request_id, reply, mood)
+        tts_ms = _elapsed_ms(tts_started)
+        logger.info(
+            "turn timing request_id=%s source=reply stt_ms=0.0 tts_ms=%.1f total_ms=%.1f",
+            request_id,
+            tts_ms,
+            tts_ms,
+        )
         await broadcast({"type": "state", "state": "speaking", "mood": mood})
         await broadcast(reply_message)
         state.remember(
@@ -208,12 +277,17 @@ def create_app(
         websocket: WebSocket | None,
     ) -> dict[str, Any]:
         request_id = str(uuid.uuid4())
+        turn_started = time.perf_counter()
+        stt_ms = 0.0
+        tts_ms = 0.0
         await emit_state(websocket, "thinking")
         try:
             if not transcript:
                 if not pcm:
                     raise ValueError("No audio captured")
+                stt_started = time.perf_counter()
                 transcript = await asyncio.to_thread(stt_engine.transcribe, pcm, sample_rate)
+                stt_ms = _elapsed_ms(stt_started)
             transcript = (transcript or "").strip()
             if not transcript:
                 raise ValueError("Could not transcribe speech")
@@ -245,17 +319,29 @@ def create_app(
 
             reply_text = str(reply_payload["reply"])
             mood = str(reply_payload.get("mood") or "neutral")
+            tts_started = time.perf_counter()
             message = await synthesize_reply(request_id, reply_text, mood)
+            tts_ms = _elapsed_ms(tts_started)
             await emit_state(websocket, "speaking", mood=mood)
             await deliver(websocket, message)
             state.update_turn(request_id, reply=reply_text, mood=mood, status="complete")
             await emit_state(websocket, "idle")
+            logger.info(
+                "turn timing request_id=%s source=%s stt_ms=%.1f tts_ms=%.1f total_ms=%.1f",
+                request_id,
+                source,
+                stt_ms,
+                tts_ms,
+                _elapsed_ms(turn_started),
+            )
             return {
                 "request_id": request_id,
                 "transcript": transcript,
                 "reply": reply_text,
                 "mood": mood,
                 "timestamp": utc_now_iso(),
+                "stt_ms": round(stt_ms, 1),
+                "tts_ms": round(tts_ms, 1),
             }
         except Exception as exc:  # noqa: BLE001 — surface any turn failure to the Pi
             logger.exception("Turn failed")

@@ -6,6 +6,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+_TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
+_WHISPER_DEVICES = {"cpu", "cuda", "auto"}
+
 
 def _env(name: str, default: str = "") -> str:
     value = os.environ.get(name)
@@ -19,6 +23,17 @@ def _env_int(name: str, default: int) -> int:
     if not raw:
         return default
     return int(raw)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _env(name).lower()
+    if not raw:
+        return default
+    if raw in _TRUE_VALUES:
+        return True
+    if raw in _FALSE_VALUES:
+        return False
+    raise ValueError(f"{name} must be a boolean (true/false), got {raw!r}")
 
 
 @dataclass(frozen=True)
@@ -39,6 +54,9 @@ class Settings:
     piper_speaker: str
     models_dir: Path
     recent_turns_limit: int
+    whisper_beam_size: int = 1
+    whisper_cpu_threads: int = 0
+    preload_models: bool = True
 
     @property
     def callback_auth_required(self) -> bool:
@@ -47,6 +65,17 @@ class Settings:
 
 def load_settings() -> Settings:
     models_dir = Path(_env("MODELS_DIR", "/app/models"))
+    whisper_device = _env("WHISPER_DEVICE", "cpu").lower() or "cpu"
+    if whisper_device not in _WHISPER_DEVICES:
+        raise ValueError(
+            f"WHISPER_DEVICE must be one of {sorted(_WHISPER_DEVICES)}, got {whisper_device!r}"
+        )
+    whisper_beam_size = _env_int("WHISPER_BEAM_SIZE", 1)
+    if whisper_beam_size < 1:
+        raise ValueError("WHISPER_BEAM_SIZE must be >= 1")
+    whisper_cpu_threads = _env_int("WHISPER_CPU_THREADS", 0)
+    if whisper_cpu_threads < 0:
+        raise ValueError("WHISPER_CPU_THREADS must be >= 0")
     return Settings(
         host=_env("HOST", "0.0.0.0"),
         port=_env_int("PORT", 3016),
@@ -55,13 +84,16 @@ def load_settings() -> Settings:
         bridge_callback_token=_env("BRIDGE_CALLBACK_TOKEN"),
         reply_timeout_seconds=float(_env("REPLY_TIMEOUT_SECONDS", "90") or "90"),
         stt_engine=_env("STT_ENGINE", "faster-whisper").lower(),
-        whisper_model=_env("WHISPER_MODEL", "base.en"),
-        whisper_device=_env("WHISPER_DEVICE", "cpu"),
-        whisper_compute_type=_env("WHISPER_COMPUTE_TYPE", "int8"),
+        whisper_model=_env("WHISPER_MODEL", "tiny.en") or "tiny.en",
+        whisper_device=whisper_device,
+        whisper_compute_type=_env("WHISPER_COMPUTE_TYPE", "int8") or "int8",
         whisper_language=_env("WHISPER_LANGUAGE", "en"),
         tts_engine=_env("TTS_ENGINE", "piper").lower(),
         piper_voice=_env("PIPER_VOICE", "en_GB-alan-medium"),
         piper_speaker=_env("PIPER_SPEAKER"),
         models_dir=models_dir,
         recent_turns_limit=_env_int("RECENT_TURNS_LIMIT", 40),
+        whisper_beam_size=whisper_beam_size,
+        whisper_cpu_threads=whisper_cpu_threads,
+        preload_models=_env_bool("PRELOAD_MODELS", True),
     )
