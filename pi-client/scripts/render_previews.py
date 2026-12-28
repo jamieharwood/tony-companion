@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render 800×480 preview screenshots for Face and Orb styles."""
+"""Render 800×480 preview screenshots for Tony and Orb styles."""
 
 from __future__ import annotations
 
@@ -18,10 +18,12 @@ import pygame  # noqa: E402
 from tony_companion.ui.scene import Scene  # noqa: E402
 
 PREVIEWS = [
-    ("face-idle.png", "face", "idle", "neutral", 0.0, "Tap Talk or the avatar to speak with Tony."),
-    ("face-speaking.png", "face", "speaking", "happy", 0.82, "The desk lamp is on."),
-    ("orb-listening.png", "orb", "listening", "neutral", 0.15, "Listening…"),
-    ("orb-speaking.png", "orb", "speaking", "happy", 0.9, "Hello from Tony."),
+    ("tony-idle.png", "face", "idle", "neutral", 0.0, 1.35, "Tap Talk or the avatar to speak with Tony."),
+    ("tony-listening.png", "face", "listening", "neutral", 0.15, 0.72, "Listening…"),
+    ("tony-thinking.png", "face", "thinking", "thinking", 0.08, 1.05, "Tony is thinking…"),
+    ("tony-speaking.png", "face", "speaking", "happy", 0.82, 1.35, "The desk lamp is on."),
+    ("orb-listening.png", "orb", "listening", "neutral", 0.15, 1.35, "Listening…"),
+    ("orb-speaking.png", "orb", "speaking", "happy", 0.9, 1.35, "Hello from Tony."),
 ]
 
 
@@ -30,9 +32,9 @@ def render_all(destinations: list[Path]) -> list[Path]:
     pygame.display.set_mode((800, 480))
     written: list[Path] = []
     envelope = [0.15, 0.4, 0.75, 0.95, 0.6, 0.35, 0.8, 0.5, 0.25, 0.7] * 6
-    for name, style, state, mood, amplitude, caption in PREVIEWS:
+    for name, style, state, mood, amplitude, when, caption in PREVIEWS:
         scene = Scene(style)
-        scene.time = 1.35
+        scene.time = when
         surface = pygame.Surface((800, 480))
         scene.render(
             surface,

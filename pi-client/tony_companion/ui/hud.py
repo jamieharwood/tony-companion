@@ -13,6 +13,10 @@ def _font(size: int) -> pygame.font.Font:
     return pygame.font.Font(path, size)
 
 
+def style_pill_label(style: str) -> str:
+    return "Tony" if style == "face" else "Orb"
+
+
 class Hud:
     def __init__(self) -> None:
         self.small = None
@@ -37,8 +41,7 @@ class Hud:
         self.ensure_fonts()
         assert self.small is not None and self.medium is not None
         self._pill(surface, MUTE_RECT, "Muted" if muted else "Mic on", active=muted)
-        style_label = "Face" if style == "face" else "Orb"
-        self._pill(surface, STYLE_RECT, style_label, active=True)
+        self._pill(surface, STYLE_RECT, style_pill_label(style), active=True)
         color = ACCENT if connected else (255, 107, 107)
         pygame.draw.circle(surface, color, (STATUS_DOT[0], STATUS_DOT[1]), STATUS_DOT[2])
         status = self.small.render("Online" if connected else "Offline", True, MUTED)

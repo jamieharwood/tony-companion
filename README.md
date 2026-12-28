@@ -1,6 +1,6 @@
 # Tony Desk Companion
 
-Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi lip-syncs a 60 FPS avatar on the 800×480 panel.
+Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi animates a 60 FPS coral Tony avatar (or the Sci-Fi Orb) on the 800×480 panel.
 
 This repository is public. Copy `.env.example` files to `.env` and keep real webhook secrets, Cloudflare Access tokens, and tunnel credentials out of git.
 
@@ -10,7 +10,7 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
  ┌──────────────────────────────┐         WebSocket PCM16 16 kHz          ┌─────────────────────────────┐
  │  Desk unit                   │ ───────────────────────────────────────▶ │  nas-bridge (Storenator)    │
  │  Pi 3B + HyperPixel 4.0      │ ◀─────────────────────────────────────── │  FastAPI :3016              │
- │  Face / Orb avatars          │   state + WAV + 30 Hz envelope + mood    │  faster-whisper + Piper     │
+ │  Tony / Orb avatars          │   state + WAV + 30 Hz envelope + mood    │  faster-whisper + Piper     │
  │  Cyber Acoustics SP-2000     │                                          └──────────────┬──────────────┘
  └──────────────────────────────┘                                                         │
                                                                                           │ POST transcript
@@ -26,7 +26,7 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
 2. The bridge transcribes with `faster-whisper`, sets the avatar to `thinking`, and POSTs `{"request_id","transcript","timestamp"}` to `TONY_WEBHOOK_URL` with `Authorization: Bearer <TONY_WEBHOOK_SECRET>` and `X-Hub-Signature-256`.
 3. Tony’s routine POSTs `{"request_id","reply","mood"}` to `POST /api/reply`.
 4. The bridge speaks the reply with Piper, builds a 30 Hz RMS envelope, and pushes audio to the Pi.
-5. The Pi plays the WAV on the SP-2000 while the Face or Orb avatar animates in sync.
+5. The Pi plays the WAV on the SP-2000 while the Tony or Orb avatar animates in sync.
 
 Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` behind a Cloudflare Access service token.
 
@@ -36,7 +36,7 @@ Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` be
 | --- | --- |
 | `nas-bridge/` | Python 3.11 FastAPI bridge, Dockerfile, Compose file |
 | `pi-client/` | Lightweight Pygame client, Pi setup scripts |
-| `docs/previews/` | 800×480 Face/Orb screenshots |
+| `docs/previews/` | 800×480 Tony/Orb screenshots |
 
 ## NAS bridge (Storenator)
 
@@ -119,7 +119,7 @@ python3 -m tony_companion --windowed --demo
 ### Touchscreen
 
 - Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD; tap again to send immediately.
-- Top-right pill switches **Face** / **Orb** with a short crossfade and remembers the choice.
+- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with 60 FPS idle, listening, thinking, and speaking animation.
 - Top-left pill mutes the mic. The status dot is green when the bridge WebSocket is up.
 - The bottom caption bar shows the transcript and Tony’s reply.
 
@@ -167,7 +167,7 @@ SDL_VIDEODRIVER=dummy python3 -m pytest
 python3 pi-client/scripts/render_previews.py
 ```
 
-Preview images are written to `docs/previews/` and `/opt/cursor/artifacts/`.
+Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`) and `/opt/cursor/artifacts/`.
 
 ## Troubleshooting
 
