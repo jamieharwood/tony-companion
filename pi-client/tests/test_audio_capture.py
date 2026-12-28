@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import logging
 import subprocess
 import time
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,7 +12,7 @@ import numpy as np
 import pytest
 
 from tony_companion.app import CompanionApp
-from tony_companion.audio import AudioIO
+from tony_companion.audio import AudioIO, alsa_device_name
 from tony_companion.config import load_config
 from tony_companion.vad import chunk_rms
 
@@ -65,6 +67,12 @@ class FakeSoundDevice:
     def InputStream(self, **kwargs):
         return FakeInputStream(**kwargs)
 
+    def play(self, *_args, **_kwargs) -> None:
+        return None
+
+    def stop(self) -> None:
+        return None
+
     def query_devices(self):
         return []
 
@@ -72,12 +80,101 @@ class FakeSoundDevice:
         return []
 
 
+class FakeStdout:
+    def __init__(self, amplitude: int = 1200) -> None:
+        self.amplitude = amplitude
+        self.reads: list[int] = []
+        self.closed = False
+
+    def read(self, size: int) -> bytes:
+        self.reads.append(size)
+        return _pcm_chunk(size // 2, amplitude=self.amplitude)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeProcess:
+    def __init__(self, *, hang_on_terminate: bool = False, fail_immediately: bool = False) -> None:
+        self.stdout = FakeStdout()
+        self.terminated = False
+        self.killed = False
+        self.waited = False
+        self.wait_timeouts: list[float | None] = []
+        self.hang_on_terminate = hang_on_terminate
+        self.fail_immediately = fail_immediately
+        self.returncode: int | None = 1 if fail_immediately else None
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if not self.hang_on_terminate:
+            self.returncode = 0
+
+    def wait(self, timeout=None) -> int:
+        self.waited = True
+        self.wait_timeouts.append(timeout)
+        if self.hang_on_terminate and not self.killed:
+            raise subprocess.TimeoutExpired(cmd="arecord", timeout=timeout or 0)
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+    def poll(self):
+        if self.fail_immediately:
+            return 1
+        if self.killed or (self.terminated and not self.hang_on_terminate):
+            return 0 if self.returncode is None else self.returncode
+        return self.returncode
+
+
+def _which_map(*available: str):
+    names = set(available)
+
+    def _which(name: str):
+        return f"/usr/bin/{name}" if name in names else None
+
+    return _which
+
+
+def _patch_arecord_popen(monkeypatch, factory):
+    real_popen = subprocess.Popen
+
+    def fake_popen(command, **kwargs):
+        argv = list(command)
+        if argv and argv[0] == "arecord":
+            return factory(argv, kwargs)
+        return real_popen(command, **kwargs)
+
+    monkeypatch.setattr("tony_companion.audio.subprocess.Popen", fake_popen)
+
+
 @pytest.fixture
 def audio(monkeypatch) -> AudioIO:
     monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
-    io = AudioIO(sample_rate=16000)
-    io._sd = FakeSoundDevice()
-    return io
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map())
+    io_backend = AudioIO(sample_rate=16000)
+    io_backend._sd = FakeSoundDevice()
+    return io_backend
+
+
+def test_alsa_device_name_keeps_pipewire_and_drops_portaudio_index():
+    assert alsa_device_name("pipewire") == "pipewire"
+    assert alsa_device_name("default") == "default"
+    assert alsa_device_name("hw:1,0") == "hw:1,0"
+    assert alsa_device_name("3") == ""
+    assert alsa_device_name("") == ""
+
+
+def test_audioio_keeps_original_pipewire_device_name(monkeypatch):
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (3, 3))
+    audio_io = AudioIO(sample_rate=16000, input_device="pipewire", output_device="pipewire")
+    assert audio_io.input_device == 3
+    assert audio_io.input_device_name == "pipewire"
+    assert audio_io.output_device_name == "pipewire"
 
 
 def test_continuous_input_stream_opens_once_for_many_chunks(audio: AudioIO):
@@ -120,55 +217,102 @@ def test_capture_close_is_idempotent_and_logs_summary(audio: AudioIO, caplog):
     assert "peak" in summary.lower()
 
 
-def test_arecord_fallback_uses_one_continuous_process(monkeypatch):
+def test_sounddevice_backend_used_when_explicitly_requested(monkeypatch):
     monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
+    monkeypatch.setattr("tony_companion.audio.sys.platform", "linux")
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("arecord"))
     popen_calls: list[list[str]] = []
-    reads: list[int] = []
 
-    class FakeStdout:
-        def read(self, size: int) -> bytes:
-            reads.append(size)
-            return _pcm_chunk(size // 2, amplitude=1200)
+    def factory(argv, _kwargs):
+        popen_calls.append(argv)
+        raise AssertionError("sounddevice backend must not start arecord")
 
-    class FakeProcess:
-        def __init__(self) -> None:
-            self.stdout = FakeStdout()
-            self.terminated = False
-            self.waited = False
+    audio_io = AudioIO(sample_rate=16000, capture_backend="sounddevice")
+    audio_io._sd = FakeSoundDevice()
+    _patch_arecord_popen(monkeypatch, factory)
+    capture = audio_io.start_capture(160)
+    capture.read()
+    capture.close()
+    assert popen_calls == []
+    assert len(FakeInputStream.instances) == 1
+    assert FakeInputStream.instances[0].closed is True
 
-        def terminate(self) -> None:
-            self.terminated = True
 
-        def wait(self, timeout=None) -> int:
-            del timeout
-            self.waited = True
-            return 0
+def test_auto_mode_prefers_arecord_with_pipewire_device(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="tony.audio")
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (3, 3))
+    monkeypatch.setattr("tony_companion.audio.sys.platform", "linux")
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("arecord"))
+    popen_calls: list[list[str]] = []
+    processes: list[FakeProcess] = []
 
-        def kill(self) -> None:
-            self.terminated = True
+    def factory(argv, kwargs):
+        assert kwargs.get("stdout") == subprocess.PIPE
+        popen_calls.append(argv)
+        process = FakeProcess()
+        processes.append(process)
+        return process
 
-        def poll(self):
-            return 0 if self.terminated else None
-
-    real_popen = subprocess.Popen
-
-    def fake_popen(command, **kwargs):
-        argv = list(command)
-        if argv and argv[0] == "arecord":
-            popen_calls.append(argv)
-            return FakeProcess()
-        return real_popen(command, **kwargs)
-
-    monkeypatch.setattr("tony_companion.audio.shutil.which", lambda name: "/usr/bin/arecord" if name == "arecord" else None)
-    monkeypatch.setattr("tony_companion.audio.subprocess.Popen", fake_popen)
+    audio_io = AudioIO(sample_rate=16000, input_device="pipewire", capture_backend="auto")
+    audio_io._sd = FakeSoundDevice()
+    _patch_arecord_popen(monkeypatch, factory)
     monkeypatch.setattr(
         "tony_companion.audio.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("per-chunk arecord is not allowed")),
     )
 
-    io = AudioIO(sample_rate=16000)
-    io._sd = None
-    capture = io.start_capture(400)
+    capture = audio_io.start_capture(800)
+    chunks = [capture.read() for _ in range(4)]
+    stats = capture.close()
+
+    assert audio_io.input_device == 3
+    assert audio_io.input_device_name == "pipewire"
+    assert len(popen_calls) == 1
+    command = popen_calls[0]
+    assert command[:3] == ["arecord", "-q", "-D"]
+    assert command[3] == "pipewire"
+    assert "-f" in command and "S16_LE" in command
+    assert "-c" in command and "1" in command
+    assert "-r" in command and "16000" in command
+    assert "-t" in command and "raw" in command
+    assert "-d" not in command
+    assert FakeInputStream.instances == []
+    assert processes[0].stdout.reads == [1600, 1600, 1600, 1600]
+    assert all(len(chunk) == 1600 for chunk in chunks)
+    assert stats.bytes == 6400
+    assert stats.duration_s == pytest.approx(4 * 800 / 16000)
+    assert stats.peak == 1200
+    assert stats.rms > 0.02
+    assert processes[0].terminated is True
+    assert processes[0].waited is True
+    assert processes[0].stdout.closed is True
+    assert any("Recording finished" in record.message for record in caplog.records)
+    summary = next(record.message for record in caplog.records if "Recording finished" in record.message)
+    assert "rms" in summary.lower()
+    assert "peak" in summary.lower()
+
+
+def test_arecord_fallback_uses_one_continuous_process(monkeypatch):
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
+    popen_calls: list[list[str]] = []
+    processes: list[FakeProcess] = []
+
+    def factory(argv, _kwargs):
+        popen_calls.append(argv)
+        process = FakeProcess()
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("arecord"))
+    _patch_arecord_popen(monkeypatch, factory)
+    monkeypatch.setattr(
+        "tony_companion.audio.subprocess.run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("per-chunk arecord is not allowed")),
+    )
+
+    audio_io = AudioIO(sample_rate=16000)
+    audio_io._sd = None
+    capture = audio_io.start_capture(400)
     chunks = [capture.read() for _ in range(4)]
     stats = capture.close()
 
@@ -177,16 +321,86 @@ def test_arecord_fallback_uses_one_continuous_process(monkeypatch):
     assert command[0] == "arecord"
     assert "-t" in command and "raw" in command
     assert "-d" not in command
-    assert reads == [800, 800, 800, 800]
+    assert processes[0].stdout.reads == [800, 800, 800, 800]
     assert all(len(chunk) == 800 for chunk in chunks)
     assert stats.bytes == 3200
     assert stats.peak == 1200
+    assert processes[0].terminated is True
+    assert processes[0].stdout.closed is True
+
+
+def test_arecord_close_kills_after_terminate_timeout(monkeypatch):
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
+    monkeypatch.setattr("tony_companion.audio.sys.platform", "linux")
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("arecord"))
+    processes: list[FakeProcess] = []
+
+    def factory(_argv, _kwargs):
+        process = FakeProcess(hang_on_terminate=True)
+        processes.append(process)
+        return process
+
+    audio_io = AudioIO(sample_rate=16000, input_device="pipewire")
+    audio_io._sd = FakeSoundDevice()
+    _patch_arecord_popen(monkeypatch, factory)
+    capture = audio_io.start_capture(160)
+    capture.read()
+    capture.close()
+
+    process = processes[0]
+    assert process.terminated is True
+    assert process.killed is True
+    assert process.waited is True
+    assert 1.0 in process.wait_timeouts
+    assert process.stdout.closed is True
+
+
+def test_auto_falls_back_to_sounddevice_when_arecord_fails_to_start(monkeypatch):
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
+    monkeypatch.setattr("tony_companion.audio.sys.platform", "linux")
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("arecord"))
+
+    def factory(_argv, _kwargs):
+        return FakeProcess(fail_immediately=True)
+
+    audio_io = AudioIO(sample_rate=16000, input_device="pipewire")
+    audio_io._sd = FakeSoundDevice()
+    _patch_arecord_popen(monkeypatch, factory)
+    capture = audio_io.start_capture(160)
+    chunk = capture.read()
+    capture.close()
+    assert len(chunk) == 320
+    assert len(FakeInputStream.instances) == 1
+    assert FakeInputStream.instances[0].started is True
 
 
 def test_record_chunk_remains_available_for_wake_word(audio: AudioIO):
     chunk = audio.record_chunk(160)
     assert len(chunk) == 320
     assert audio._sd.rec_calls == 1
+
+
+def test_play_wav_falls_back_to_aplay_with_named_device(monkeypatch):
+    monkeypatch.setattr("tony_companion.audio.resolve_devices", lambda *_args, **_kwargs: (None, None))
+    monkeypatch.setattr("tony_companion.audio.shutil.which", _which_map("aplay"))
+    runs: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        runs.append(list(command))
+        assert kwargs.get("input")
+        return MagicMock(returncode=0)
+
+    monkeypatch.setattr("tony_companion.audio.subprocess.run", fake_run)
+    audio_io = AudioIO(sample_rate=16000, output_device="pipewire")
+    audio_io._sd = None
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+        wav_file.writeframes(b"\x00\x00" * 16)
+    audio_io.play_wav(buffer.getvalue())
+    assert runs == [["aplay", "-q", "-D", "pipewire"]]
 
 
 def test_capture_loop_uses_one_stream_and_updates_live_amplitude(tmp_path: Path, monkeypatch):
@@ -246,3 +460,12 @@ def test_capture_loop_uses_one_stream_and_updates_live_amplitude(tmp_path: Path,
     assert fake.capture.closed is True
     assert app.amplitude > 0.05
     assert len(app._chunks) >= 3
+
+
+def test_load_config_reads_capture_backend(monkeypatch):
+    monkeypatch.setenv("AUDIO_CAPTURE_BACKEND", "arecord")
+    config = load_config(demo=True, fullscreen=False)
+    assert config.audio_capture_backend == "arecord"
+    monkeypatch.setenv("AUDIO_CAPTURE_BACKEND", "nope")
+    config = load_config(demo=True, fullscreen=False)
+    assert config.audio_capture_backend == "auto"

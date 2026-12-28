@@ -185,6 +185,7 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
 | Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |
+| Service dies with `status=11/SEGV` after recording | PipeWire + PortAudio can crash on `Pa_CloseStream`. Leave `AUDIO_CAPTURE_BACKEND=auto` so Linux capture uses `arecord -D pipewire` (or another named ALSA device) instead of a continuous `sounddevice.InputStream`. |
 | Models re-download | Keep the `nas-bridge/data/models` volume mounted at `/app/models`. |
 
 ## Security notes

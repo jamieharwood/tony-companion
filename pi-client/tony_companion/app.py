@@ -49,6 +49,7 @@ class CompanionApp:
             sample_rate=config.sample_rate,
             input_device=config.audio_input_device,
             output_device=config.audio_output_device,
+            capture_backend=config.audio_capture_backend,
         )
         self.vad = VoiceActivityDetector(
             sample_rate=config.sample_rate,
