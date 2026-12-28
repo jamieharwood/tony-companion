@@ -8,8 +8,8 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
 
 ```
  ┌──────────────────────────────┐         WebSocket PCM16 16 kHz          ┌─────────────────────────────┐
- │  Desk unit                   │ ───────────────────────────────────────▶ │  nas-bridge (Storenator)    │
- │  Pi 3B + HyperPixel 4.0      │ ◀─────────────────────────────────────── │  FastAPI :3016              │
+ │  Desk unit                   │ ───────────────────────────────────────▶ │  nas-bridge                 │
+ │  Pi 3B + HyperPixel 4.0      │ ◀─────────────────────────────────────── │  Storenator or Store :3016  │
  │  Tony / Orb avatars          │   state + WAV + 30 Hz envelope + mood    │  faster-whisper + Piper     │
  │  Cyber Acoustics SP-2000     │                                          └──────────────┬──────────────┘
  └──────────────────────────────┘                                                         │
@@ -34,7 +34,7 @@ Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` be
 
 | Path | Role |
 | --- | --- |
-| `nas-bridge/` | Python 3.11 FastAPI bridge, Dockerfile, Compose file |
+| `nas-bridge/` | Python 3.11 FastAPI bridge, Dockerfile, Compose files |
 | `pi-client/` | Lightweight Pygame client, Pi setup scripts |
 | `docs/previews/` | 800×480 Tony/Orb screenshots |
 
@@ -55,9 +55,48 @@ curl -fsS http://127.0.0.1:3016/health
 
 Compose publishes `3016:3016`, loads `.env`, mounts `./data/models` at `/app/models`, and health-checks `GET /health`.
 
-On first real turn the container downloads `base.en` (int8 CPU) and the British Piper voice `en_GB-alan-medium` into the models volume.
+Startup preloads Whisper and Piper when `PRELOAD_MODELS=true` (the default), so the first utterance does not pay a cold-start delay. The container downloads `tiny.en` (int8 CPU, greedy `beam_size=1`) and the British Piper voice `en_GB-alan-medium` into the models volume. Container logs include per-turn `stt_ms` and `tts_ms`.
 
 Open `http://192.168.86.101:3016/` for the dark debug console: connection counts, recent turns, and a **Test Spoken Turn** box that posts a transcript without a microphone.
+
+### STT / TTS environment
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `WHISPER_MODEL` | `tiny.en` | faster-whisper model size or local path |
+| `WHISPER_DEVICE` | `cpu` | `cpu`, `cuda`, or `auto` |
+| `WHISPER_COMPUTE_TYPE` | `int8` | Use `float16` on NVIDIA GPU |
+| `WHISPER_BEAM_SIZE` | `1` | `1` is greedy decoding |
+| `WHISPER_CPU_THREADS` | `0` | Passed to `WhisperModel(..., cpu_threads=...)`. `0` lets CTranslate2 pick |
+| `PRELOAD_MODELS` | `true` | Warm Whisper and Piper during FastAPI lifespan |
+
+### Store (faster Linux host)
+
+`tony-voice` can also run on **Store**, a 16-thread Ryzen 7 5700X3D Linux PC with an optional RTX 4060. Keep port **3016**. Point the Pi (`TONY_WS_URL`) and Cloudflare Tunnel at Store instead of the NAS.
+
+CPU on Store:
+
+```bash
+cd nas-bridge
+cp .env.example .env
+# Edit webhook secrets. Set WHISPER_CPU_THREADS=16 to use all 5700X3D threads.
+docker compose -f docker-compose.yml -f docker-compose.store.yml up -d --build
+curl -fsS http://127.0.0.1:3016/health
+```
+
+`docker-compose.store.yml` keeps `tiny.en` / int8 / greedy decoding, preloads models, and defaults `WHISPER_CPU_THREADS` to `16` when that variable is unset.
+
+Optional RTX 4060 (NVIDIA Container Toolkit required):
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.store.yml \
+  -f docker-compose.store-gpu.yml \
+  up -d --build
+```
+
+The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU. Keep using the classic CPU `Dockerfile` on Storenator.
 
 ### HTTP helpers
 
@@ -181,7 +220,9 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | No speakerphone audio | USB: source button on USB, cable in a Pi USB-A port. Bluetooth: rerun `pair-bluetooth.sh`, then `pactl list sinks`. |
 | Choppy Bluetooth HFP | Switch the SP-2000 to USB. Pi 3B Wi-Fi and Bluetooth share a radio. |
 | Bridge `/health` fails | `docker compose logs -f` in `nas-bridge/`. Confirm port 3016 is free. |
-| Pi stays Offline | Check `TONY_WS_URL`, LAN route to `192.168.86.101`, or Cloudflare Access headers on the public URL. |
+| Pi stays Offline | Check `TONY_WS_URL`, LAN route to the bridge host (`192.168.86.101` on Storenator, or Store), or Cloudflare Access headers on the public URL. |
+| First spoken turn is slow | Confirm `PRELOAD_MODELS=true` and watch startup logs for `STT preload complete` / `TTS preload complete`. Compare later turns with `stt_ms` and `tts_ms`. |
+| Store STT still CPU-bound | Set `WHISPER_CPU_THREADS=16`, or use the Store GPU Compose override with `WHISPER_DEVICE=cuda`. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
 | Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |

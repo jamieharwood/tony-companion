@@ -18,6 +18,10 @@ class STTEngine(ABC):
     def transcribe(self, pcm16: bytes, sample_rate: int) -> str:
         raise NotImplementedError
 
+    def preload(self) -> None:
+        """Load and warm the engine. Fake engines leave this as a no-op."""
+        return None
+
 
 class FakeSTT(STTEngine):
     """Deterministic engine for unit tests and local dry-runs."""
@@ -27,12 +31,16 @@ class FakeSTT(STTEngine):
     def __init__(self, transcript: str = "Hello Tony, this is a test.") -> None:
         self.transcript = transcript
         self.calls: list[tuple[int, int]] = []
+        self.preload_calls = 0
 
     def transcribe(self, pcm16: bytes, sample_rate: int) -> str:
         self.calls.append((len(pcm16), sample_rate))
         if not pcm16:
             return ""
         return self.transcript
+
+    def preload(self) -> None:
+        self.preload_calls += 1
 
 
 class FasterWhisperSTT(STTEngine):
@@ -53,9 +61,21 @@ class FasterWhisperSTT(STTEngine):
             self._settings.whisper_model,
             device=self._settings.whisper_device,
             compute_type=self._settings.whisper_compute_type,
+            cpu_threads=self._settings.whisper_cpu_threads,
             download_root=download_root,
         )
         return self._model
+
+    def preload(self) -> None:
+        model = self._load()
+        silence = np.zeros(16000, dtype=np.float32)
+        segments, _info = model.transcribe(
+            silence,
+            language=self._settings.whisper_language or None,
+            vad_filter=False,
+            beam_size=self._settings.whisper_beam_size,
+        )
+        list(segments)
 
     def transcribe(self, pcm16: bytes, sample_rate: int) -> str:
         if not pcm16:
@@ -72,7 +92,7 @@ class FasterWhisperSTT(STTEngine):
             audio,
             language=self._settings.whisper_language or None,
             vad_filter=True,
-            beam_size=1,
+            beam_size=self._settings.whisper_beam_size,
         )
         parts = [segment.text.strip() for segment in segments if segment.text]
         return " ".join(parts).strip()

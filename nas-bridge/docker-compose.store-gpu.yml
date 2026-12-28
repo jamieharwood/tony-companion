@@ -1,0 +1,20 @@
+# Optional NVIDIA GPU override for Store (RTX 4060).
+# Requires NVIDIA Container Toolkit on the host.
+#
+#   docker compose \
+#     -f docker-compose.yml \
+#     -f docker-compose.store.yml \
+#     -f docker-compose.store-gpu.yml \
+#     up -d --build
+#
+# The GPU image includes CUDA 12 + cuDNN so faster-whisper can use device=cuda.
+
+services:
+  tony-voice:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    environment:
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+    gpus: all

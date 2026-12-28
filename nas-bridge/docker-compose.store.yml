@@ -1,0 +1,22 @@
+# CPU-oriented override for hosting tony-voice on Store
+# (Ryzen 7 5700X3D, 16 threads). Use with the base Compose file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.store.yml up -d --build
+#
+# WHISPER_CPU_THREADS defaults to 16 here and can be overridden in .env.
+
+services:
+  tony-voice:
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-tiny.en}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      WHISPER_BEAM_SIZE: ${WHISPER_BEAM_SIZE:-1}
+      WHISPER_CPU_THREADS: ${WHISPER_CPU_THREADS:-16}
+      PRELOAD_MODELS: ${PRELOAD_MODELS:-true}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3016/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
