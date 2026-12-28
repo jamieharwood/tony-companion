@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any
 
-from tony_companion.audio import AudioIO, decode_wav, pcm16_rms_envelope
+from tony_companion.audio import AudioIO, decode_wav, pcm16_rms_envelope, query_speaker_muted, set_speaker_mute
 from tony_companion.config import load_config
 from tony_companion.persist import load_style, save_style
 from tony_companion.ui.display import (
@@ -34,6 +34,7 @@ class CompanionApp:
         self.mood = "neutral"
         self.caption = ""
         self.muted = False
+        self.speaker_muted = query_speaker_muted()
         self.connected = False
         self.recording = False
         self.amplitude = 0.0
@@ -101,12 +102,23 @@ class CompanionApp:
         else:
             self.start_recording()
 
+    def toggle_speaker_mute(self) -> None:
+        self.speaker_muted = not self.speaker_muted
+        set_speaker_mute(self.speaker_muted)
+        if self.speaker_muted:
+            if self.audio:
+                self.audio.stop_playback()
+            if self.state == "speaking":
+                self._finish_speaking()
+
     def handle_tap(self, x: int, y: int) -> str | None:
         target = hit_test(x, y)
         if target == "mute":
             self.muted = not self.muted
             if self.muted and self.recording:
                 self.stop_recording(send=False)
+        elif target == "speaker_mute":
+            self.toggle_speaker_mute()
         elif target == "style":
             style = self.scene.toggle_style()
             save_style(self.config.state_path, style)
@@ -156,6 +168,7 @@ class CompanionApp:
             connected=self.connected or self.config.demo,
             caption=self.caption,
             recording=self.recording,
+            speaker_muted=self.speaker_muted,
         )
 
     def _capture_loop(self) -> None:
@@ -184,7 +197,7 @@ class CompanionApp:
             envelope = pcm16_rms_envelope(pcm, sample_rate)
         self.envelope = envelope or [0.0]
         self.envelope_started = time.monotonic()
-        if self.config.demo or not wav_bytes:
+        if self.config.demo or not wav_bytes or self.speaker_muted:
             duration = len(self.envelope) / 30.0
             threading.Timer(duration, self._finish_speaking).start()
             return
@@ -193,6 +206,8 @@ class CompanionApp:
 
     def _play_wav(self, wav_bytes: bytes) -> None:
         try:
+            if self.speaker_muted:
+                return
             if self.audio:
                 self.audio.play_wav(wav_bytes)
         finally:

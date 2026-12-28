@@ -122,7 +122,8 @@ python3 -m tony_companion --windowed --demo
 
 - Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD; tap again to send immediately.
 - Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
-- Top-left pill mutes the mic. The status dot is green when the bridge WebSocket is up.
+- Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot is green when the bridge WebSocket is up.
+- Bottom **Mute** sits beside **Talk**. It mutes the speaker with `wpctl set-mute @DEFAULT_AUDIO_SINK@`, stops any playing reply, and skips incoming audio while still showing Tony’s caption. The button reads **Muted** with a coral highlight while the speaker is muted.
 - The bottom caption bar shows the transcript and Tony’s reply.
 
 ## SP-2000 audio: USB (recommended) and Bluetooth
@@ -169,7 +170,7 @@ SDL_VIDEODRIVER=dummy python3 -m pytest
 python3 pi-client/scripts/render_previews.py
 ```
 
-Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`, `tony-moves-sheet.png`) and `/opt/cursor/artifacts/`.
+Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`, `tony-moves-sheet.png`) and `/opt/cursor/artifacts/`.
 
 ## Troubleshooting
 

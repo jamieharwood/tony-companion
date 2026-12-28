@@ -34,7 +34,16 @@ MOVE_SHOTS = (
 )
 
 
-def _render_scene(style: str, state: str, mood: str, amplitude: float, when: float, caption: str, recording: bool) -> pygame.Surface:
+def _render_scene(
+    style: str,
+    state: str,
+    mood: str,
+    amplitude: float,
+    when: float,
+    caption: str,
+    recording: bool,
+    speaker_muted: bool = False,
+) -> pygame.Surface:
     scene = Scene(style)
     scene.time = when
     scene.face.time = when
@@ -51,6 +60,7 @@ def _render_scene(style: str, state: str, mood: str, amplitude: float, when: flo
         connected=True,
         caption=caption,
         recording=recording,
+        speaker_muted=speaker_muted,
     )
     return surface
 
@@ -66,6 +76,22 @@ def render_all(destinations: list[Path]) -> list[Path]:
             path = dest / name
             pygame.image.save(surface, str(path))
             written.append(path)
+
+    muted = _render_scene(
+        "face",
+        "idle",
+        "neutral",
+        0.0,
+        2.71,
+        "Speaker muted. Tony still shows replies.",
+        False,
+        speaker_muted=True,
+    )
+    for dest in destinations:
+        dest.mkdir(parents=True, exist_ok=True)
+        path = dest / "tony-muted.png"
+        pygame.image.save(muted, str(path))
+        written.append(path)
 
     sheet = pygame.Surface((800, 480))
     sheet.fill((0, 0, 0))

@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import pygame
 
-from tony_companion.ui.layout import CAPTION_RECT, MUTE_RECT, STATUS_DOT, STYLE_RECT, TALK_RECT
-from tony_companion.ui.theme import ACCENT, MUTED, PANEL, PILL, PILL_ACTIVE, TEXT, state_color
+from tony_companion.ui.layout import (
+    CAPTION_RECT,
+    MUTE_RECT,
+    SPEAKER_MUTE_RECT,
+    STATUS_DOT,
+    STYLE_RECT,
+    TALK_RECT,
+)
+from tony_companion.ui.theme import ACCENT, MUTED, PANEL, PILL, PILL_ACTIVE, SPEAKER_MUTED, TEXT, state_color
 
 
 def _font(size: int) -> pygame.font.Font:
@@ -24,6 +31,7 @@ class Hud:
         self._text_cache: dict[tuple[int, str, tuple[int, int, int]], pygame.Surface] = {}
         self._pill_cache: dict[tuple[tuple[int, int, int, int], str, bool], pygame.Surface] = {}
         self._talk_cache: dict[tuple[str, bool], pygame.Surface] = {}
+        self._speaker_mute_cache: dict[bool, pygame.Surface] = {}
         self._caption_panel: pygame.Surface | None = None
 
     def ensure_fonts(self) -> None:
@@ -49,10 +57,11 @@ class Hud:
         state: str,
         caption: str,
         recording: bool,
+        speaker_muted: bool = False,
     ) -> None:
         self.ensure_fonts()
         assert self.small is not None and self.medium is not None
-        self._pill(surface, MUTE_RECT, "Muted" if muted else "Mic on", active=muted)
+        self._pill(surface, MUTE_RECT, "Mic muted" if muted else "Mic on", active=muted)
         self._pill(surface, STYLE_RECT, style_pill_label(style), active=True)
         color = ACCENT if connected else (255, 107, 107)
         pygame.draw.circle(surface, color, (STATUS_DOT[0], STATUS_DOT[1]), STATUS_DOT[2])
@@ -68,6 +77,9 @@ class Hud:
         text = caption or self._default_caption(state, recording)
         rendered = self._text(self.small, text[:78], TEXT)
         surface.blit(rendered, (caption_rect.x + 14, caption_rect.y + 12))
+
+        mute_rect = pygame.Rect(*SPEAKER_MUTE_RECT)
+        surface.blit(self._speaker_mute_button(speaker_muted), mute_rect.topleft)
 
         talk_rect = pygame.Rect(*TALK_RECT)
         talk = self._talk_button(recording)
@@ -99,6 +111,20 @@ class Hud:
             talk_text = self._text(self.medium, label, TEXT)
             cached.blit(talk_text, talk_text.get_rect(center=cached.get_rect().center))
             self._talk_cache[key] = cached
+        return cached
+
+    def _speaker_mute_button(self, speaker_muted: bool) -> pygame.Surface:
+        assert self.medium is not None
+        cached = self._speaker_mute_cache.get(speaker_muted)
+        if cached is None:
+            mute_rect = pygame.Rect(*SPEAKER_MUTE_RECT)
+            cached = pygame.Surface((mute_rect.w, mute_rect.h), pygame.SRCALPHA)
+            color = SPEAKER_MUTED if speaker_muted else PILL
+            pygame.draw.rect(cached, color, cached.get_rect(), border_radius=18)
+            label = "Muted" if speaker_muted else "Mute"
+            mute_text = self._text(self.medium, label, TEXT)
+            cached.blit(mute_text, mute_text.get_rect(center=cached.get_rect().center))
+            self._speaker_mute_cache[speaker_muted] = cached
         return cached
 
     def _default_caption(self, state: str, recording: bool) -> str:
