@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from tony_companion.vad import chunk_rms
+
 logger = logging.getLogger("tony.audio")
 
 USB_NAME_MARKERS = ("sp-2000", "sp2000", "ca essential sp-2000")
@@ -186,6 +188,196 @@ def set_speaker_mute(muted: bool) -> None:
     threading.Thread(target=_apply, daemon=True, name="tony-speaker-mute").start()
 
 
+@dataclass(frozen=True)
+class CaptureStats:
+    bytes: int
+    duration_s: float
+    rms: float
+    peak: int
+
+
+class ContinuousCapture:
+    """One open PCM16 capture for a single talk turn."""
+
+    def __init__(self, audio: AudioIO, chunk_frames: int) -> None:
+        self._audio = audio
+        self.chunk_frames = max(1, int(chunk_frames))
+        self.last_rms = 0.0
+        self._lock = threading.Lock()
+        self._closed = False
+        self._stats: CaptureStats | None = None
+        self._stream: Any = None
+        self._process: subprocess.Popen[bytes] | None = None
+        self._bytes = 0
+        self._sample_count = 0
+        self._sum_squares = 0.0
+        self._peak = 0
+        self._open()
+
+    def _open(self) -> None:
+        sd = self._audio._sd
+        if sd is not None:
+            try:
+                stream = sd.InputStream(
+                    samplerate=self._audio.sample_rate,
+                    channels=1,
+                    dtype="int16",
+                    device=self._audio.input_device,
+                    blocksize=self.chunk_frames,
+                )
+                stream.start()
+                self._stream = stream
+                logger.info(
+                    "Opened continuous InputStream samplerate=%s blocksize=%s device=%s",
+                    self._audio.sample_rate,
+                    self.chunk_frames,
+                    self._audio.input_device,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("sounddevice InputStream failed, falling back to arecord: %s", exc)
+                self._close_stream()
+        self._start_arecord()
+
+    def _start_arecord(self) -> None:
+        if not shutil.which("arecord"):
+            logger.warning("No capture backend available; feeding silence")
+            return
+        command = [
+            "arecord",
+            "-q",
+            "-f",
+            "S16_LE",
+            "-c",
+            "1",
+            "-r",
+            str(self._audio.sample_rate),
+            "-t",
+            "raw",
+        ]
+        try:
+            self._process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            logger.info("Opened continuous arecord capture samplerate=%s", self._audio.sample_rate)
+        except OSError as exc:
+            logger.warning("Unable to start arecord: %s", exc)
+            self._process = None
+
+    def read(self, frames: int | None = None) -> bytes:
+        count = self.chunk_frames if frames is None else max(1, int(frames))
+        needed = count * 2
+        with self._lock:
+            closed = self._closed
+            stream = self._stream
+            process = self._process
+        if closed:
+            return b"\x00" * needed
+        pcm = b""
+        try:
+            if stream is not None:
+                data, overflowed = stream.read(count)
+                if overflowed:
+                    logger.warning("InputStream overflow during capture")
+                pcm = np.asarray(data, dtype=np.int16).reshape(-1).tobytes()
+            elif process is not None and process.stdout is not None:
+                pcm = process.stdout.read(needed) or b""
+            else:
+                pcm = b"\x00" * needed
+        except Exception as exc:  # noqa: BLE001
+            if not self._closed:
+                logger.warning("Capture read failed: %s", exc)
+            pcm = b""
+        if len(pcm) < needed:
+            pcm += b"\x00" * (needed - len(pcm))
+        elif len(pcm) > needed:
+            pcm = pcm[:needed]
+        with self._lock:
+            if self._closed:
+                return pcm
+            self._ingest(pcm)
+        return pcm
+
+    def _ingest(self, pcm: bytes) -> None:
+        samples = np.frombuffer(pcm, dtype=np.int16)
+        self._bytes += len(pcm)
+        if samples.size == 0:
+            self.last_rms = 0.0
+            return
+        peak = int(np.max(np.abs(samples.astype(np.int32))))
+        self._peak = max(self._peak, peak)
+        floats = samples.astype(np.float32) / 32768.0
+        self._sum_squares += float(np.sum(np.square(floats)))
+        self._sample_count += int(samples.size)
+        self.last_rms = chunk_rms(pcm)
+
+    def close(self) -> CaptureStats:
+        with self._lock:
+            if self._stats is not None:
+                return self._stats
+            self._closed = True
+            self._close_stream()
+            self._stop_arecord()
+            duration_s = (
+                self._sample_count / float(self._audio.sample_rate) if self._audio.sample_rate else 0.0
+            )
+            rms = (
+                math.sqrt(self._sum_squares / float(self._sample_count)) if self._sample_count else 0.0
+            )
+            stats = CaptureStats(
+                bytes=self._bytes,
+                duration_s=duration_s,
+                rms=rms,
+                peak=self._peak,
+            )
+            self._stats = stats
+        logger.info(
+            "Recording finished: %s bytes, %.2fs, rms=%.4f, peak=%s",
+            stats.bytes,
+            stats.duration_s,
+            stats.rms,
+            stats.peak,
+        )
+        return stats
+
+    def _close_stream(self) -> None:
+        stream = self._stream
+        self._stream = None
+        if stream is None:
+            return
+        try:
+            stream.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            stream.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _stop_arecord(self) -> None:
+        process = self._process
+        self._process = None
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=1.0)
+        except Exception:  # noqa: BLE001
+            try:
+                process.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        stdout = process.stdout
+        if stdout is not None:
+            try:
+                stdout.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def decode_wav(wav_bytes: bytes) -> tuple[np.ndarray, int]:
     with wave.open(io.BytesIO(wav_bytes), "rb") as wav_file:
         channels = wav_file.getnchannels()
@@ -213,11 +405,29 @@ class AudioIO:
             self._sd = sd
         except Exception:  # noqa: BLE001
             self._sd = None
+        self._capture: ContinuousCapture | None = None
+        self._capture_lock = threading.Lock()
 
     def refresh_devices(self) -> None:
         self.input_device, self.output_device = resolve_devices(
             self.input_device_pref, self.output_device_pref
         )
+
+    def start_capture(self, chunk_frames: int) -> ContinuousCapture:
+        with self._capture_lock:
+            if self._capture is not None:
+                self._capture.close()
+            capture = ContinuousCapture(self, chunk_frames)
+            self._capture = capture
+            return capture
+
+    def stop_capture(self) -> CaptureStats | None:
+        with self._capture_lock:
+            capture = self._capture
+            self._capture = None
+        if capture is None:
+            return None
+        return capture.close()
 
     def record_chunk(self, frames: int) -> bytes:
         if self._sd is not None:

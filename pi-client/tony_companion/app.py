@@ -10,6 +10,8 @@ import threading
 import time
 from typing import Any
 
+import pygame
+
 from tony_companion.audio import AudioIO, decode_wav, pcm16_rms_envelope, query_speaker_muted, set_speaker_mute
 from tony_companion.config import load_config
 from tony_companion.persist import load_style, save_style
@@ -84,6 +86,8 @@ class CompanionApp:
         if not self.recording:
             return
         self.recording = False
+        if self.audio is not None:
+            self.audio.stop_capture()
         if self.bridge:
             if send:
                 self.bridge.send_json({"type": "end_utterance"})
@@ -154,7 +158,7 @@ class CompanionApp:
                 self.amplitude = self.envelope[index]
             else:
                 self.amplitude = 0.0
-        elif self.state != "speaking":
+        elif self.state != "speaking" and self.state != "listening" and not self.recording:
             self.amplitude *= 0.85
 
     def render(self, surface) -> None:
@@ -174,15 +178,26 @@ class CompanionApp:
     def _capture_loop(self) -> None:
         assert self.audio is not None
         frames = max(160, self.config.sample_rate // 20)
-        while self.recording and self.running:
-            chunk = self.audio.record_chunk(frames)
-            self._chunks.append(chunk)
-            if self.bridge:
-                self.bridge.send_bytes(chunk)
-            decision = self.vad.feed(chunk)
-            if decision in {"stop", "timeout"}:
-                self.stop_recording(send=True)
-                break
+        capture = None
+        try:
+            capture = self.audio.start_capture(frames)
+            while self.recording and self.running:
+                chunk = capture.read()
+                self._chunks.append(chunk)
+                self.amplitude = min(1.0, max(0.0, capture.last_rms))
+                if self.bridge:
+                    self.bridge.send_bytes(chunk)
+                decision = self.vad.feed(chunk)
+                if decision in {"stop", "timeout"}:
+                    self.stop_recording(send=True)
+                    break
+        except Exception:
+            logger.exception("Capture loop failed")
+        finally:
+            if capture is not None:
+                capture.close()
+            elif self.audio is not None:
+                self.audio.stop_capture()
 
     def _handle_reply(self, message: dict[str, Any]) -> None:
         self.caption = str(message.get("text") or "")
@@ -238,8 +253,6 @@ class CompanionApp:
         threading.Thread(target=finish, daemon=True).start()
 
     def run(self) -> None:
-        import pygame
-
         flags = pygame.FULLSCREEN if self.config.fullscreen and not self.config.demo else 0
         pygame.init()
         pygame.display.set_caption("Tony Desk Companion")
