@@ -8,7 +8,7 @@ from tony_companion.ui.face import FaceAvatar
 from tony_companion.ui.hud import Hud
 from tony_companion.ui.layout import HEIGHT, WIDTH
 from tony_companion.ui.orb import OrbAvatar
-from tony_companion.ui.theme import BG
+from tony_companion.ui.theme import BG, TONY_BLACK
 
 
 class Scene:
@@ -51,7 +51,7 @@ class Scene:
         caption: str,
         recording: bool,
     ) -> None:
-        surface.fill(BG)
+        surface.fill(TONY_BLACK if self.style == "face" else BG)
         current = self._avatar_surface(self.style, state, mood, amplitude, envelope)
         if self.crossfade < 1.0:
             previous = self._avatar_surface(self.previous_style, state, mood, amplitude, envelope)
@@ -81,6 +81,7 @@ class Scene:
     ) -> pygame.Surface:
         layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         if style == "orb":
+            layer.fill((*BG, 255))
             self.orb.draw(
                 layer,
                 state=state,
@@ -90,5 +91,13 @@ class Scene:
                 t=self.time,
             )
         else:
-            self.face.draw(layer, state=state, mood=mood, amplitude=amplitude, t=self.time)
+            layer.fill((*TONY_BLACK, 255))
+            self.face.draw(
+                layer,
+                state=state,
+                mood=mood,
+                amplitude=amplitude,
+                t=self.time,
+                envelope=envelope,
+            )
         return layer

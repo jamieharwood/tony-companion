@@ -1,6 +1,9 @@
 import pygame
 
+from tony_companion.ui.face import BODY_CONTOUR, FaceAvatar, blink_amount, idle_look
+from tony_companion.ui.hud import style_pill_label
 from tony_companion.ui.scene import Scene
+from tony_companion.ui.theme import CORAL
 
 STATES = ("idle", "listening", "thinking", "speaking", "error")
 STYLES = ("face", "orb")
@@ -30,6 +33,47 @@ def test_face_and_orb_render_all_states(pygame_display):
                 color = surface.get_at((400, 214))
                 assert color[0] + color[1] + color[2] > 0
                 assert surface.get_size() == (800, 480)
+
+
+def test_tony_face_uses_chat_icon_coral(pygame_display):
+    scene = Scene("face")
+    scene.time = 0.4
+    surface = pygame.Surface((800, 480))
+    scene.render(
+        surface,
+        state="idle",
+        mood="neutral",
+        amplitude=0.0,
+        envelope=[],
+        muted=False,
+        connected=True,
+        caption="Tony idle",
+        recording=False,
+    )
+    coral_hits = 0
+    for dx in range(-18, 19, 6):
+        for dy in range(-18, 19, 6):
+            color = surface.get_at((400 + dx, 230 + dy))
+            if color[0] > 220 and 40 <= color[1] <= 90 and 60 <= color[2] <= 110:
+                coral_hits += 1
+    assert coral_hits >= 8
+    assert CORAL == (255, 62, 81)
+    assert len(BODY_CONTOUR) >= 64
+    assert style_pill_label("face") == "Tony"
+    assert style_pill_label("orb") == "Orb"
+
+
+def test_tony_blink_and_look_are_smooth():
+    assert blink_amount(0.4) == 0.0
+    mid_blink = blink_amount(4.1 - 0.09)
+    assert 0.2 < mid_blink <= 1.0
+    left = idle_look(1.6)
+    right = idle_look(5.0)
+    assert left[0] < -0.4
+    assert right[0] > 0.4
+    avatar = FaceAvatar()
+    avatar.update(0.016)
+    assert avatar.time > 0.0
 
 
 def test_style_crossfade_switches(pygame_display):
