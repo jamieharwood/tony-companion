@@ -103,6 +103,8 @@ sudo reboot
 - Installs `python3-pygame`, PipeWire, WirePlumber, BlueZ Bluetooth SPA, `libportaudio2`, `alsa-utils`
 - Creates a venv and installs `tony-companion.service`
 
+The HyperPixel 4.0 KMSDRM mode is natively **480×800 portrait**. `DISPLAY_ROTATION=auto` (the default) rotates the 800×480 UI by 90° when the native width is smaller than the height, and remaps Goodix touch coordinates with the inverse transform. Override with `0`, `90`, `180`, or `270` if the panel is mounted differently.
+
 After reboot, edit `pi-client/.env` (copied from `.env.example`) and start:
 
 ```bash
@@ -119,7 +121,7 @@ python3 -m tony_companion --windowed --demo
 ### Touchscreen
 
 - Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD; tap again to send immediately.
-- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with 60 FPS idle, listening, thinking, and speaking animation.
+- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
 - Top-left pill mutes the mic. The status dot is green when the bridge WebSocket is up.
 - The bottom caption bar shows the transcript and Tony’s reply.
 
@@ -167,13 +169,14 @@ SDL_VIDEODRIVER=dummy python3 -m pytest
 python3 pi-client/scripts/render_previews.py
 ```
 
-Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`) and `/opt/cursor/artifacts/`.
+Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`, `tony-moves-sheet.png`) and `/opt/cursor/artifacts/`.
 
 ## Troubleshooting
 
 | Symptom | What to try |
 | --- | --- |
 | HyperPixel stays dark | Confirm `dtoverlay=vc4-kms-dpi-hyperpixel4` in `/boot/firmware/config.txt` and reboot. The panel uses every GPIO pin. |
+| UI is sideways or touch misses | Leave `DISPLAY_ROTATION=auto` for the native 480×800 KMSDRM mode, or set `90`/`270` to match the mount. |
 | No speakerphone audio | USB: source button on USB, cable in a Pi USB-A port. Bluetooth: rerun `pair-bluetooth.sh`, then `pactl list sinks`. |
 | Choppy Bluetooth HFP | Switch the SP-2000 to USB. Pi 3B Wi-Fi and Bluetooth share a radio. |
 | Bridge `/health` fails | `docker compose logs -f` in `nas-bridge/`. Confirm port 3016 is free. |

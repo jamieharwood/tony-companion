@@ -65,6 +65,7 @@ class ClientConfig:
     screen_width: int
     screen_height: int
     target_fps: int
+    display_rotation: str = "auto"
     demo: bool = False
 
     def websocket_headers(self) -> dict[str, str]:
@@ -112,5 +113,6 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         screen_width=_env_int("SCREEN_WIDTH", 800),
         screen_height=_env_int("SCREEN_HEIGHT", 480),
         target_fps=_env_int("TARGET_FPS", 60),
+        display_rotation=_env("DISPLAY_ROTATION", "auto") or "auto",
         demo=demo,
     )

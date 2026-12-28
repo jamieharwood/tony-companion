@@ -20,6 +20,8 @@ class Scene:
         self.crossfade = 1.0
         self.previous_style = self.style
         self.time = 0.0
+        self._face_layer: pygame.Surface | None = None
+        self._orb_layer: pygame.Surface | None = None
 
     def set_style(self, style: str) -> None:
         if style not in {"face", "orb"} or style == self.style:
@@ -32,11 +34,11 @@ class Scene:
         self.set_style("orb" if self.style == "face" else "face")
         return self.style
 
-    def update(self, dt: float) -> None:
+    def update(self, dt: float, state: str = "idle", amplitude: float = 0.0) -> None:
         self.time += dt
-        self.face.update(dt)
+        self.face.update(dt, state=state, amplitude=amplitude)
         if self.crossfade < 1.0:
-            self.crossfade = min(1.0, self.crossfade + dt * 3.2)
+            self.crossfade = min(1.0, self.crossfade + dt * 4.6)
 
     def render(
         self,
@@ -52,15 +54,34 @@ class Scene:
         recording: bool,
     ) -> None:
         surface.fill(TONY_BLACK if self.style == "face" else BG)
-        current = self._avatar_surface(self.style, state, mood, amplitude, envelope)
         if self.crossfade < 1.0:
             previous = self._avatar_surface(self.previous_style, state, mood, amplitude, envelope)
+            current = self._avatar_surface(self.style, state, mood, amplitude, envelope)
             previous.set_alpha(int(255 * (1.0 - self.crossfade)))
             current.set_alpha(int(255 * self.crossfade))
             surface.blit(previous, (0, 0))
             surface.blit(current, (0, 0))
+            previous.set_alpha(255)
+            current.set_alpha(255)
+        elif self.style == "orb":
+            surface.fill(BG)
+            self.orb.draw(
+                surface,
+                state=state,
+                mood=mood,
+                amplitude=amplitude,
+                envelope=envelope,
+                t=self.time,
+            )
         else:
-            surface.blit(current, (0, 0))
+            self.face.draw(
+                surface,
+                state=state,
+                mood=mood,
+                amplitude=amplitude,
+                t=self.time,
+                envelope=envelope,
+            )
         self.hud.draw(
             surface,
             muted=muted,
@@ -79,9 +100,11 @@ class Scene:
         amplitude: float,
         envelope: list[float],
     ) -> pygame.Surface:
-        layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         if style == "orb":
-            layer.fill((*BG, 255))
+            if self._orb_layer is None:
+                self._orb_layer = self._make_layer()
+            layer = self._orb_layer
+            layer.fill(BG)
             self.orb.draw(
                 layer,
                 state=state,
@@ -90,14 +113,24 @@ class Scene:
                 envelope=envelope,
                 t=self.time,
             )
-        else:
-            layer.fill((*TONY_BLACK, 255))
-            self.face.draw(
-                layer,
-                state=state,
-                mood=mood,
-                amplitude=amplitude,
-                t=self.time,
-                envelope=envelope,
-            )
+            return layer
+        if self._face_layer is None:
+            self._face_layer = self._make_layer()
+        layer = self._face_layer
+        layer.fill(TONY_BLACK)
+        self.face.draw(
+            layer,
+            state=state,
+            mood=mood,
+            amplitude=amplitude,
+            t=self.time,
+            envelope=envelope,
+        )
         return layer
+
+    def _make_layer(self) -> pygame.Surface:
+        layer = pygame.Surface((WIDTH, HEIGHT))
+        try:
+            return layer.convert()
+        except pygame.error:
+            return layer
