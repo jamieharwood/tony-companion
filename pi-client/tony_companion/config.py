@@ -42,6 +42,13 @@ def _env_int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
+def _capture_backend(value: str) -> str:
+    backend = (value or "auto").strip().lower() or "auto"
+    if backend not in {"auto", "arecord", "sounddevice"}:
+        return "auto"
+    return backend
+
+
 @dataclass
 class ClientConfig:
     ws_url: str
@@ -52,6 +59,7 @@ class ClientConfig:
     channels: int
     audio_input_device: str
     audio_output_device: str
+    audio_capture_backend: str
     vad_rms_threshold: float
     vad_silence_ms: int
     vad_min_speech_ms: int
@@ -100,6 +108,7 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         channels=_env_int("CHANNELS", 1),
         audio_input_device=_env("AUDIO_INPUT_DEVICE"),
         audio_output_device=_env("AUDIO_OUTPUT_DEVICE"),
+        audio_capture_backend=_capture_backend(_env("AUDIO_CAPTURE_BACKEND", "auto")),
         vad_rms_threshold=_env_float("VAD_RMS_THRESHOLD", 0.018),
         vad_silence_ms=_env_int("VAD_SILENCE_MS", 900),
         vad_min_speech_ms=_env_int("VAD_MIN_SPEECH_MS", 350),

@@ -7,6 +7,7 @@ import logging
 import math
 import shutil
 import subprocess
+import sys
 import threading
 import wave
 from dataclasses import dataclass
@@ -21,6 +22,22 @@ logger = logging.getLogger("tony.audio")
 USB_NAME_MARKERS = ("sp-2000", "sp2000", "ca essential sp-2000")
 DEVICE_NAME_MARKERS = ("ca essential", "sp-2000", "sp2000")
 BT_NAME_MARKERS = ("ca essential sp", "ca essential")
+CAPTURE_BACKENDS = {"auto", "arecord", "sounddevice"}
+
+
+def normalize_capture_backend(value: str) -> str:
+    backend = (value or "auto").strip().lower() or "auto"
+    if backend not in CAPTURE_BACKENDS:
+        return "auto"
+    return backend
+
+
+def alsa_device_name(name: str) -> str:
+    """Return a named ALSA/PipeWire device, ignoring PortAudio integer indexes."""
+    cleaned = (name or "").strip()
+    if not cleaned or cleaned.isdigit():
+        return ""
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -215,56 +232,95 @@ class ContinuousCapture:
         self._open()
 
     def _open(self) -> None:
-        sd = self._audio._sd
-        if sd is not None:
-            try:
-                stream = sd.InputStream(
-                    samplerate=self._audio.sample_rate,
-                    channels=1,
-                    dtype="int16",
-                    device=self._audio.input_device,
-                    blocksize=self.chunk_frames,
-                )
-                stream.start()
-                self._stream = stream
-                logger.info(
-                    "Opened continuous InputStream samplerate=%s blocksize=%s device=%s",
-                    self._audio.sample_rate,
-                    self.chunk_frames,
-                    self._audio.input_device,
-                )
+        backend = normalize_capture_backend(getattr(self._audio, "capture_backend", "auto"))
+        if backend == "sounddevice":
+            if self._open_sounddevice():
                 return
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("sounddevice InputStream failed, falling back to arecord: %s", exc)
-                self._close_stream()
+            self._start_arecord()
+            return
+        if backend == "arecord":
+            if self._start_arecord():
+                return
+            self._open_sounddevice()
+            return
+        if self._should_prefer_arecord() and self._start_arecord():
+            return
+        if self._open_sounddevice():
+            return
         self._start_arecord()
 
-    def _start_arecord(self) -> None:
+    def _should_prefer_arecord(self) -> bool:
+        return sys.platform.startswith("linux") and bool(shutil.which("arecord"))
+
+    def _open_sounddevice(self) -> bool:
+        sd = self._audio._sd
+        if sd is None:
+            return False
+        try:
+            stream = sd.InputStream(
+                samplerate=self._audio.sample_rate,
+                channels=1,
+                dtype="int16",
+                device=self._audio.input_device,
+                blocksize=self.chunk_frames,
+            )
+            stream.start()
+            self._stream = stream
+            logger.info(
+                "Opened continuous InputStream samplerate=%s blocksize=%s device=%s",
+                self._audio.sample_rate,
+                self.chunk_frames,
+                self._audio.input_device,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("sounddevice InputStream failed, falling back to arecord: %s", exc)
+            self._close_stream()
+            return False
+
+    def _start_arecord(self) -> bool:
+        if self._process is not None:
+            return True
         if not shutil.which("arecord"):
             logger.warning("No capture backend available; feeding silence")
-            return
-        command = [
-            "arecord",
-            "-q",
-            "-f",
-            "S16_LE",
-            "-c",
-            "1",
-            "-r",
-            str(self._audio.sample_rate),
-            "-t",
-            "raw",
-        ]
+            return False
+        command = ["arecord", "-q"]
+        device = alsa_device_name(getattr(self._audio, "input_device_name", ""))
+        if device:
+            command.extend(["-D", device])
+        command.extend(
+            [
+                "-f",
+                "S16_LE",
+                "-c",
+                "1",
+                "-r",
+                str(self._audio.sample_rate),
+                "-t",
+                "raw",
+            ]
+        )
         try:
-            self._process = subprocess.Popen(
+            process = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
             )
-            logger.info("Opened continuous arecord capture samplerate=%s", self._audio.sample_rate)
         except OSError as exc:
             logger.warning("Unable to start arecord: %s", exc)
-            self._process = None
+            return False
+        if process.stdout is None or process.poll() is not None:
+            logger.warning("arecord failed to start")
+            self._process = process
+            self._stop_arecord()
+            return False
+        self._process = process
+        logger.info(
+            "Opened continuous arecord capture samplerate=%s device=%s",
+            self._audio.sample_rate,
+            device or "default",
+        )
+        return True
 
     def read(self, frames: int | None = None) -> bytes:
         count = self.chunk_frames if frames is None else max(1, int(frames))
@@ -364,10 +420,21 @@ class ContinuousCapture:
         try:
             if process.poll() is None:
                 process.terminate()
-            process.wait(timeout=1.0)
+            try:
+                process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                try:
+                    process.wait(timeout=1.0)
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception:  # noqa: BLE001
             try:
                 process.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                process.wait(timeout=1.0)
             except Exception:  # noqa: BLE001
                 pass
         stdout = process.stdout
@@ -393,10 +460,19 @@ def decode_wav(wav_bytes: bytes) -> tuple[np.ndarray, int]:
 
 
 class AudioIO:
-    def __init__(self, sample_rate: int = 16000, input_device: str = "", output_device: str = "") -> None:
+    def __init__(
+        self,
+        sample_rate: int = 16000,
+        input_device: str = "",
+        output_device: str = "",
+        capture_backend: str = "auto",
+    ) -> None:
         self.sample_rate = sample_rate
         self.input_device_pref = input_device
         self.output_device_pref = output_device
+        self.input_device_name = (input_device or "").strip()
+        self.output_device_name = (output_device or "").strip()
+        self.capture_backend = normalize_capture_backend(capture_backend)
         self.input_device, self.output_device = resolve_devices(input_device, output_device)
         self._sd = None
         try:
@@ -467,20 +543,24 @@ class AudioIO:
         if not shutil.which("arecord"):
             return b"\x00\x00" * frames
         duration = max(0.02, frames / float(self.sample_rate))
-        command = [
-            "arecord",
-            "-q",
-            "-f",
-            "S16_LE",
-            "-c",
-            "1",
-            "-r",
-            str(self.sample_rate),
-            "-d",
-            str(max(1, int(math.ceil(duration)))),
-            "-t",
-            "raw",
-        ]
+        command = ["arecord", "-q"]
+        device = alsa_device_name(self.input_device_name)
+        if device:
+            command.extend(["-D", device])
+        command.extend(
+            [
+                "-f",
+                "S16_LE",
+                "-c",
+                "1",
+                "-r",
+                str(self.sample_rate),
+                "-d",
+                str(max(1, int(math.ceil(duration)))),
+                "-t",
+                "raw",
+            ]
+        )
         try:
             completed = subprocess.run(command, check=False, capture_output=True)
             data = completed.stdout[: frames * 2]
@@ -493,7 +573,11 @@ class AudioIO:
     def _aplay(self, wav_bytes: bytes) -> None:
         if not shutil.which("aplay"):
             return
+        command = ["aplay", "-q"]
+        device = alsa_device_name(self.output_device_name)
+        if device:
+            command.extend(["-D", device])
         try:
-            subprocess.run(["aplay", "-q"], input=wav_bytes, check=False)
+            subprocess.run(command, input=wav_bytes, check=False)
         except OSError:
             return
