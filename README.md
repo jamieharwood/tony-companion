@@ -69,6 +69,8 @@ Open `http://192.168.86.101:3016/` for the dark debug console: connection counts
 | `WHISPER_BEAM_SIZE` | `1` | `1` is greedy decoding |
 | `WHISPER_CPU_THREADS` | `0` | Passed to `WhisperModel(..., cpu_threads=...)`. `0` lets CTranslate2 pick |
 | `PRELOAD_MODELS` | `true` | Warm Whisper and Piper during FastAPI lifespan |
+| `PIPER_VOICE` | `en_GB-alan-medium` | Piper voice id `<lang>_<REGION>-<speaker>-<quality>`. The Hugging Face download path is derived from this name |
+| `PIPER_VOICE_BASE_URL` | _(unset)_ | Optional mirror or custom directory URL for `<voice>.onnx` and `<voice>.onnx.json` |
 
 ### Store (faster Linux host)
 
@@ -96,7 +98,17 @@ docker compose \
   up -d --build
 ```
 
-The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU. Keep using the classic CPU `Dockerfile` on Storenator.
+The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU with Compose `gpus: all`. Keep using the classic CPU `Dockerfile` on Storenator.
+
+On Ubuntu hosts that run **snap Docker**, Compose `gpus: all` fails with an NVIDIA CDI prestart hook error (`invoking the NVIDIA Container Runtime Hook directly ... is not supported`). Use the snap GPU override instead; it sets `runtime: nvidia` plus `NVIDIA_VISIBLE_DEVICES` / `NVIDIA_DRIVER_CAPABILITIES`:
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.store.yml \
+  -f docker-compose.store-gpu-snap.yml \
+  up -d --build
+```
 
 ### HTTP helpers
 
@@ -223,6 +235,8 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Pi stays Offline | Check `TONY_WS_URL`, LAN route to the bridge host (`192.168.86.101` on Storenator, or Store), or Cloudflare Access headers on the public URL. |
 | First spoken turn is slow | Confirm `PRELOAD_MODELS=true` and watch startup logs for `STT preload complete` / `TTS preload complete`. Compare later turns with `stt_ms` and `tts_ms`. |
 | Store STT still CPU-bound | Set `WHISPER_CPU_THREADS=16`, or use the Store GPU Compose override with `WHISPER_DEVICE=cuda`. |
+| Store GPU start fails on snap Docker | Compose `gpus: all` is unsupported with snap Docker. Use `docker-compose.store-gpu-snap.yml` (`runtime: nvidia`) instead of `docker-compose.store-gpu.yml`. |
+| Piper preload 404 after changing `PIPER_VOICE` | Use a standard id such as `en_GB-alba-medium`. The download URL is derived from that name. Set `PIPER_VOICE_BASE_URL` only for a custom mirror. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
 | Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import wave
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -11,9 +12,36 @@ from urllib.request import urlretrieve
 from app.audio import sine_pcm16, wav_bytes_from_pcm16
 from app.config import Settings
 
-PIPER_VOICE_BASE = (
-    "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium"
-)
+HF_PIPER_VOICES_ROOT = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+_PIPER_VOICE_SHAPE = "<lang>_<REGION>-<speaker>-<quality>"
+
+
+def parse_piper_voice(voice: str) -> tuple[str, str, str, str]:
+    """Split a Piper voice id into (lang, locale, speaker, quality)."""
+    name = (voice or "").strip()
+    malformed = f"PIPER_VOICE must look like {_PIPER_VOICE_SHAPE}, got {voice!r}"
+    if name.count("-") < 2:
+        raise ValueError(malformed)
+    locale, rest = name.split("-", 1)
+    speaker, quality = rest.rsplit("-", 1)
+    lang, separator, region = locale.partition("_")
+    if not separator or not lang or not region or not speaker or not quality:
+        raise ValueError(malformed)
+    return lang, locale, speaker, quality
+
+
+def piper_voice_base_url(voice: str) -> str:
+    """Return the directory URL that holds `<voice>.onnx` and `.onnx.json`."""
+    override = os.environ.get("PIPER_VOICE_BASE_URL", "").strip()
+    if override:
+        return override.rstrip("/")
+    lang, locale, speaker, quality = parse_piper_voice(voice)
+    return f"{HF_PIPER_VOICES_ROOT}/{lang}/{locale}/{speaker}/{quality}"
+
+
+def piper_voice_model_urls(voice: str) -> tuple[str, str]:
+    base = piper_voice_base_url(voice)
+    return f"{base}/{voice}.onnx", f"{base}/{voice}.onnx.json"
 
 
 class TTSEngine(ABC):
@@ -63,10 +91,11 @@ class PiperTTS(TTSEngine):
         onnx_path, json_path = self._voice_paths()
         onnx_path.parent.mkdir(parents=True, exist_ok=True)
         voice = self._settings.piper_voice
+        onnx_url, json_url = piper_voice_model_urls(voice)
         if not onnx_path.exists():
-            urlretrieve(f"{PIPER_VOICE_BASE}/{voice}.onnx", onnx_path)
+            urlretrieve(onnx_url, onnx_path)
         if not json_path.exists():
-            urlretrieve(f"{PIPER_VOICE_BASE}/{voice}.onnx.json", json_path)
+            urlretrieve(json_url, json_path)
         return onnx_path, json_path
 
     def _load(self):
