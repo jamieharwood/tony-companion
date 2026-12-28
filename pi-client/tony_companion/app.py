@@ -1,0 +1,282 @@
+"""Main 60 FPS desk companion loop."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import logging
+import os
+import threading
+import time
+from typing import Any
+
+from tony_companion.audio import AudioIO, decode_wav, pcm16_rms_envelope
+from tony_companion.config import load_config
+from tony_companion.persist import load_style, save_style
+from tony_companion.ui.layout import HEIGHT, WIDTH, hit_test
+from tony_companion.ui.scene import Scene
+from tony_companion.vad import VoiceActivityDetector
+from tony_companion.wakeword import WakeWordListener
+from tony_companion.ws_client import BridgeClient
+
+logger = logging.getLogger("tony.client")
+
+
+class CompanionApp:
+    def __init__(self, config) -> None:
+        self.config = config
+        self.state = "idle"
+        self.mood = "neutral"
+        self.caption = ""
+        self.muted = False
+        self.connected = False
+        self.recording = False
+        self.amplitude = 0.0
+        self.envelope: list[float] = []
+        self.envelope_started = 0.0
+        self.running = True
+        style = load_style(config.state_path, config.avatar_style)
+        self.scene = Scene(style)
+        self.audio = None if config.demo else AudioIO(
+            sample_rate=config.sample_rate,
+            input_device=config.audio_input_device,
+            output_device=config.audio_output_device,
+        )
+        self.vad = VoiceActivityDetector(
+            sample_rate=config.sample_rate,
+            rms_threshold=config.vad_rms_threshold,
+            silence_ms=config.vad_silence_ms,
+            min_speech_ms=config.vad_min_speech_ms,
+            max_utterance_ms=config.vad_max_utterance_ms,
+        )
+        self.wake = WakeWordListener(
+            enabled=config.wake_word_enabled and not config.demo,
+            model_name=config.wake_word_model,
+            threshold=config.wake_word_threshold,
+        )
+        self.bridge = None if config.demo else BridgeClient(config.ws_url, config.websocket_headers())
+        self._record_thread: threading.Thread | None = None
+        self._play_thread: threading.Thread | None = None
+        self._chunks: list[bytes] = []
+
+    def start_recording(self) -> None:
+        if self.muted or self.recording or self.state in {"thinking", "speaking"}:
+            return
+        self.recording = True
+        self.state = "listening"
+        self.caption = "Listening…"
+        self._chunks = []
+        self.vad.reset()
+        if self.bridge:
+            self.bridge.send_json({"type": "start_utterance"})
+        if self.config.demo:
+            return
+        self._record_thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._record_thread.start()
+
+    def stop_recording(self, send: bool = True) -> None:
+        if not self.recording:
+            return
+        self.recording = False
+        if self.bridge:
+            if send:
+                self.bridge.send_json({"type": "end_utterance"})
+                self.state = "thinking"
+                self.caption = "Tony is thinking…"
+            else:
+                self.bridge.send_json({"type": "cancel"})
+                self.state = "idle"
+                self.caption = ""
+        elif self.config.demo and send:
+            self._demo_reply()
+
+    def toggle_talk(self) -> None:
+        if self.recording:
+            self.stop_recording(send=True)
+        else:
+            self.start_recording()
+
+    def handle_tap(self, x: int, y: int) -> str | None:
+        target = hit_test(x, y)
+        if target == "mute":
+            self.muted = not self.muted
+            if self.muted and self.recording:
+                self.stop_recording(send=False)
+        elif target == "style":
+            style = self.scene.toggle_style()
+            save_style(self.config.state_path, style)
+        elif target in {"talk", "avatar"}:
+            self.toggle_talk()
+        return target
+
+    def pump_bridge(self) -> None:
+        if not self.bridge:
+            return
+        for message in self.bridge.poll():
+            kind = message.get("type")
+            if kind == "connection":
+                self.connected = bool(message.get("connected"))
+            elif kind == "state":
+                self.state = str(message.get("state") or self.state)
+                if message.get("mood"):
+                    self.mood = str(message["mood"])
+                if message.get("message") and self.state == "error":
+                    self.caption = str(message["message"])
+            elif kind == "transcript":
+                self.caption = str(message.get("text") or "")
+            elif kind == "reply":
+                self._handle_reply(message)
+
+    def update(self, dt: float) -> None:
+        self.scene.update(dt)
+        self.pump_bridge()
+        if self.state == "speaking" and self.envelope:
+            elapsed = time.monotonic() - self.envelope_started
+            index = int(elapsed * 30)
+            if 0 <= index < len(self.envelope):
+                self.amplitude = self.envelope[index]
+            else:
+                self.amplitude = 0.0
+        elif self.state != "speaking":
+            self.amplitude *= 0.85
+
+    def render(self, surface) -> None:
+        self.scene.render(
+            surface,
+            state=self.state,
+            mood=self.mood,
+            amplitude=self.amplitude,
+            envelope=self.envelope,
+            muted=self.muted,
+            connected=self.connected or self.config.demo,
+            caption=self.caption,
+            recording=self.recording,
+        )
+
+    def _capture_loop(self) -> None:
+        assert self.audio is not None
+        frames = max(160, self.config.sample_rate // 20)
+        while self.recording and self.running:
+            chunk = self.audio.record_chunk(frames)
+            self._chunks.append(chunk)
+            if self.bridge:
+                self.bridge.send_bytes(chunk)
+            decision = self.vad.feed(chunk)
+            if decision in {"stop", "timeout"}:
+                self.stop_recording(send=True)
+                break
+
+    def _handle_reply(self, message: dict[str, Any]) -> None:
+        self.caption = str(message.get("text") or "")
+        self.mood = str(message.get("mood") or "neutral")
+        self.state = "speaking"
+        audio_b64 = message.get("audio_b64") or ""
+        wav_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
+        envelope = list(message.get("envelope") or [])
+        if wav_bytes and not envelope:
+            samples, sample_rate = decode_wav(wav_bytes)
+            pcm = (samples * 32767.0).astype("int16").tobytes()
+            envelope = pcm16_rms_envelope(pcm, sample_rate)
+        self.envelope = envelope or [0.0]
+        self.envelope_started = time.monotonic()
+        if self.config.demo or not wav_bytes:
+            duration = len(self.envelope) / 30.0
+            threading.Timer(duration, self._finish_speaking).start()
+            return
+        self._play_thread = threading.Thread(target=self._play_wav, args=(wav_bytes,), daemon=True)
+        self._play_thread.start()
+
+    def _play_wav(self, wav_bytes: bytes) -> None:
+        try:
+            if self.audio:
+                self.audio.play_wav(wav_bytes)
+        finally:
+            self._finish_speaking()
+
+    def _finish_speaking(self) -> None:
+        self.state = "idle"
+        self.amplitude = 0.0
+        if not self.caption:
+            self.caption = ""
+
+    def _demo_reply(self) -> None:
+        self.state = "thinking"
+        self.caption = "Tony is thinking…"
+
+        def finish() -> None:
+            time.sleep(0.6)
+            envelope = [0.2, 0.6, 0.9, 0.5, 0.8, 0.3, 0.7, 0.4] * 8
+            self._handle_reply(
+                {
+                    "text": "Hello from Tony. The desk companion is ready.",
+                    "mood": "happy",
+                    "envelope": envelope,
+                    "audio_b64": "",
+                }
+            )
+
+        threading.Thread(target=finish, daemon=True).start()
+
+    def run(self) -> None:
+        import pygame
+
+        flags = pygame.FULLSCREEN if self.config.fullscreen and not self.config.demo else 0
+        pygame.init()
+        pygame.display.set_caption("Tony Desk Companion")
+        screen = pygame.display.set_mode((self.config.screen_width, self.config.screen_height), flags)
+        clock = pygame.time.Clock()
+        if self.bridge:
+            self.bridge.start()
+        try:
+            while self.running:
+                dt = clock.tick(self.config.target_fps) / 1000.0
+                for event in pygame.event.get():
+                    if event.type == pygame.QUIT:
+                        self.running = False
+                    elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                        self.running = False
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        self.handle_tap(*event.pos)
+                    elif event.type == pygame.FINGERDOWN:
+                        x = int(event.x * self.config.screen_width)
+                        y = int(event.y * self.config.screen_height)
+                        self.handle_tap(x, y)
+                if (
+                    self.wake.available
+                    and not self.muted
+                    and not self.recording
+                    and self.state == "idle"
+                    and self.audio
+                ):
+                    chunk = self.audio.record_chunk(self.config.sample_rate // 10)
+                    if self.wake.heard(chunk):
+                        self.start_recording()
+                self.update(dt)
+                self.render(screen)
+                pygame.display.flip()
+        finally:
+            if self.bridge:
+                self.bridge.stop()
+            pygame.quit()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Tony Desk Companion Pi client")
+    parser.add_argument("--fullscreen", action="store_true", help="Fullscreen 800×480 (default on Pi)")
+    parser.add_argument("--windowed", action="store_true", help="Windowed desktop preview")
+    parser.add_argument("--demo", action="store_true", help="Run without mic, speaker, or bridge")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    args = parse_args(argv)
+    fullscreen = True
+    if args.windowed or args.demo:
+        fullscreen = False
+    if args.fullscreen:
+        fullscreen = True
+    if not args.windowed and not args.demo and not args.fullscreen:
+        fullscreen = os.environ.get("FULLSCREEN", "true").lower() not in {"0", "false", "no"}
+    config = load_config(demo=args.demo, fullscreen=fullscreen)
+    CompanionApp(config).run()

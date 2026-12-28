@@ -1,2 +1,190 @@
-# tony-companion
-Tony Desk Companion: Raspberry Pi 3B + Pimoroni HyperPixel 4.0 Touch dual-avatar voice client (Bluetooth speakerphone) and Storenator NAS Docker voice bridge (faster-whisper STT, Piper TTS, webhook callback)
+# Tony Desk Companion
+
+Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi lip-syncs a 60 FPS avatar on the 800×480 panel.
+
+This repository is public. Copy `.env.example` files to `.env` and keep real webhook secrets, Cloudflare Access tokens, and tunnel credentials out of git.
+
+## Architecture
+
+```
+ ┌──────────────────────────────┐         WebSocket PCM16 16 kHz          ┌─────────────────────────────┐
+ │  Desk unit                   │ ───────────────────────────────────────▶ │  nas-bridge (Storenator)    │
+ │  Pi 3B + HyperPixel 4.0      │ ◀─────────────────────────────────────── │  FastAPI :3016              │
+ │  Face / Orb avatars          │   state + WAV + 30 Hz envelope + mood    │  faster-whisper + Piper     │
+ │  Cyber Acoustics SP-2000     │                                          └──────────────┬──────────────┘
+ └──────────────────────────────┘                                                         │
+                                                                                          │ POST transcript
+                                                                                          ▼
+                                                                               Tony webhook routine
+                                                                                          │
+                                                                                          │ POST /api/reply
+                                                                                          ▼
+                                                                               nas-bridge synthesizes speech
+```
+
+1. The Pi captures 16 kHz mono PCM after a tap-to-talk (or optional wake word) and streams it to `nas-bridge`.
+2. The bridge transcribes with `faster-whisper`, sets the avatar to `thinking`, and POSTs `{"request_id","transcript","timestamp"}` to `TONY_WEBHOOK_URL` with `Authorization: Bearer <TONY_WEBHOOK_SECRET>` and `X-Hub-Signature-256`.
+3. Tony’s routine POSTs `{"request_id","reply","mood"}` to `POST /api/reply`.
+4. The bridge speaks the reply with Piper, builds a 30 Hz RMS envelope, and pushes audio to the Pi.
+5. The Pi plays the WAV on the SP-2000 while the Face or Orb avatar animates in sync.
+
+Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` behind a Cloudflare Access service token.
+
+## Repository layout
+
+| Path | Role |
+| --- | --- |
+| `nas-bridge/` | Python 3.11 FastAPI bridge, Dockerfile, Compose file |
+| `pi-client/` | Lightweight Pygame client, Pi setup scripts |
+| `docs/previews/` | 800×480 Face/Orb screenshots |
+
+## NAS bridge (Storenator)
+
+The NAS Docker builder is the classic builder. The Dockerfile avoids BuildKit-only syntax such as `RUN --mount=type=cache`.
+
+### Deploy
+
+```bash
+cd nas-bridge
+cp .env.example .env
+# Edit .env: set TONY_WEBHOOK_URL and TONY_WEBHOOK_SECRET.
+# Leave BRIDGE_CALLBACK_TOKEN empty or set a long random value.
+docker compose up -d --build
+curl -fsS http://127.0.0.1:3016/health
+```
+
+Compose publishes `3016:3016`, loads `.env`, mounts `./data/models` at `/app/models`, and health-checks `GET /health`.
+
+On first real turn the container downloads `base.en` (int8 CPU) and the British Piper voice `en_GB-alan-medium` into the models volume.
+
+Open `http://192.168.86.101:3016/` for the dark debug console: connection counts, recent turns, and a **Test Spoken Turn** box that posts a transcript without a microphone.
+
+### HTTP helpers
+
+- `GET /health` — status, Pi WebSocket count, STT/TTS engines
+- `POST /api/utterance` — WAV upload or JSON `{"transcript":"..."}`
+- `POST /api/reply` — Tony callback; optional `Authorization: Bearer <BRIDGE_CALLBACK_TOKEN>`
+- `WS /ws` — `start_utterance`, binary PCM chunks, `end_utterance`, `cancel`, `ping`
+
+If a callback `request_id` is unknown or `"broadcast"`, the reply is sent to every connected Pi.
+
+## Cloudflare Tunnel
+
+Point a public hostname at the NAS port:
+
+1. In Cloudflare Zero Trust, create a tunnel (or reuse the Storenator tunnel).
+2. Add public hostname `tony-voice.greenlarma.com` → `http://192.168.86.101:3016`.
+3. Protect the hostname with Cloudflare Access.
+4. Create an Access **service token**. Put the client id/secret in `pi-client/.env` as `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`.
+5. Set `TONY_WS_URL=wss://tony-voice.greenlarma.com/ws` on the Pi.
+
+Keep the tunnel token and Access secrets off this repo.
+
+## Raspberry Pi 3B + HyperPixel 4.0
+
+Hardware:
+
+- Raspberry Pi 3 Model B v1.2 (1 GB RAM)
+- Pimoroni HyperPixel 4.0″ Touch, 800×480, occupying the 40-pin header
+- Cyber Acoustics CA Essential **SP-2000** speakerphone (USB-C audio **or** Bluetooth 5.0, advertised as `CA Essential SP`)
+
+Raspberry Pi OS Bookworm:
+
+```bash
+# Clone this repository, then:
+cd tony-companion/pi-client
+sudo ./scripts/setup-pi.sh
+sudo reboot
+```
+
+`setup-pi.sh`:
+
+- Adds `dtoverlay=vc4-kms-dpi-hyperpixel4` to `/boot/firmware/config.txt`
+- Installs `python3-pygame`, PipeWire, WirePlumber, BlueZ Bluetooth SPA, `libportaudio2`, `alsa-utils`
+- Creates a venv and installs `tony-companion.service`
+
+After reboot, edit `pi-client/.env` (copied from `.env.example`) and start:
+
+```bash
+sudo systemctl start tony-companion.service
+```
+
+Desktop preview without Pi hardware:
+
+```bash
+cd pi-client
+python3 -m tony_companion --windowed --demo
+```
+
+### Touchscreen
+
+- Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD; tap again to send immediately.
+- Top-right pill switches **Face** / **Orb** with a short crossfade and remembers the choice.
+- Top-left pill mutes the mic. The status dot is green when the bridge WebSocket is up.
+- The bottom caption bar shows the transcript and Tony’s reply.
+
+## SP-2000 audio: USB (recommended) and Bluetooth
+
+The client auto-detects devices in this order:
+
+1. USB `SP-2000` / `CA Essential` capture and playback
+2. Bluetooth HFP device named `CA Essential SP`
+3. System default, with `sounddevice` and `arecord`/`aplay` fallbacks
+
+### USB mode (always-on desk)
+
+USB is the better default for a desk that stays powered:
+
+1. Plug a USB-A to USB-C cable from a Pi 3B USB-A port into the SP-2000.
+2. Press the speakerphone source button until it is in **USB** mode.
+3. Leave the unit on USB power. The Pi keeps a wired 16 kHz path and avoids Bluetooth radio contention with Wi-Fi.
+
+No pairing script is required. Confirm the device with `arecord -l` / `aplay -l`; you should see an `SP-2000` or `CA Essential` USB card.
+
+### Bluetooth mode
+
+Use wireless mode when the cable is in the way:
+
+1. Toggle the SP-2000 source button to **Bluetooth** and enter pairing (the unit advertises as `CA Essential SP`).
+2. Pair from the Pi:
+
+```bash
+sudo ./scripts/pair-bluetooth.sh
+# or: sudo ./scripts/pair-bluetooth.sh CA Essential SP
+# or: sudo ./scripts/pair-bluetooth.sh AA:BB:CC:DD:EE:FF
+```
+
+The script scans for `CA Essential SP` by default, pairs/trusts/connects, selects the HFP profile with `wpctl`/`pactl`, and installs a reconnect unit.
+
+If USB is later plugged in and switched to USB, the client prefers USB on the next device refresh.
+
+## Tests
+
+```bash
+python3 -m pip install -r nas-bridge/requirements-dev.txt -r pi-client/requirements-dev.txt
+# Tests use fake STT/TTS and do not download Whisper or Piper models.
+SDL_VIDEODRIVER=dummy python3 -m pytest
+python3 pi-client/scripts/render_previews.py
+```
+
+Preview images are written to `docs/previews/` and `/opt/cursor/artifacts/`.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| HyperPixel stays dark | Confirm `dtoverlay=vc4-kms-dpi-hyperpixel4` in `/boot/firmware/config.txt` and reboot. The panel uses every GPIO pin. |
+| No speakerphone audio | USB: source button on USB, cable in a Pi USB-A port. Bluetooth: rerun `pair-bluetooth.sh`, then `pactl list sinks`. |
+| Choppy Bluetooth HFP | Switch the SP-2000 to USB. Pi 3B Wi-Fi and Bluetooth share a radio. |
+| Bridge `/health` fails | `docker compose logs -f` in `nas-bridge/`. Confirm port 3016 is free. |
+| Pi stays Offline | Check `TONY_WS_URL`, LAN route to `192.168.86.101`, or Cloudflare Access headers on the public URL. |
+| Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
+| `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
+| Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |
+| Models re-download | Keep the `nas-bridge/data/models` volume mounted at `/app/models`. |
+
+## Security notes
+
+- Never commit `.env`, Access tokens, webhook secrets, or tunnel credentials.
+- `.env.example` files contain placeholders only.
+- Put the public hostname behind Cloudflare Access; the Pi authenticates with a service token.

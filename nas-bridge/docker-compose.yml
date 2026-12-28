@@ -1,0 +1,17 @@
+services:
+  tony-voice:
+    build: .
+    container_name: tony-voice
+    restart: unless-stopped
+    ports:
+      - "3016:3016"
+    env_file:
+      - .env
+    volumes:
+      - ./data/models:/app/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3016/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
