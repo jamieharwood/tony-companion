@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
+from datetime import tzinfo, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+logger = logging.getLogger("tony.bridge")
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
@@ -35,6 +39,29 @@ def _env_bool(name: str, default: bool) -> bool:
     if raw in _FALSE_VALUES:
         return False
     raise ValueError(f"{name} must be a boolean (true/false), got {raw!r}")
+
+
+def timezone_database_available() -> bool:
+    try:
+        ZoneInfo("UTC")
+    except ZoneInfoNotFoundError:
+        return False
+    return True
+
+
+def load_timezone(name: str) -> tzinfo:
+    """Return tzinfo for an IANA name, falling back to Europe/London then UTC."""
+    requested = (name or "").strip() or "Europe/London"
+    for candidate in (requested, "Europe/London", "UTC"):
+        try:
+            return ZoneInfo(candidate)
+        except ZoneInfoNotFoundError:
+            continue
+    logger.warning(
+        "Timezone database is unavailable; falling back to UTC instead of %r",
+        requested,
+    )
+    return timezone.utc
 
 
 @dataclass(frozen=True)
@@ -88,7 +115,15 @@ def load_settings() -> Settings:
     try:
         ZoneInfo(local_timezone)
     except ZoneInfoNotFoundError as exc:
-        raise ValueError(f"LOCAL_TIMEZONE is not a valid IANA timezone: {local_timezone!r}") from exc
+        if timezone_database_available():
+            raise ValueError(
+                f"LOCAL_TIMEZONE is not a valid IANA timezone: {local_timezone!r}"
+            ) from exc
+        logger.warning(
+            "Timezone database is unavailable; LOCAL_TIMEZONE %r will fall back to UTC",
+            local_timezone,
+        )
+        local_timezone = "UTC"
     return Settings(
         host=_env("HOST", "0.0.0.0"),
         port=_env_int("PORT", 3016),

@@ -17,6 +17,7 @@ RUN apt-get update \
         ffmpeg \
         libgomp1 \
         curl \
+        tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/bin/python3 /usr/bin/python
 

@@ -69,7 +69,8 @@ Open `http://192.168.86.101:3016/` for the dark debug console: connection counts
 | `WHISPER_BEAM_SIZE` | `1` | `1` is greedy decoding |
 | `WHISPER_CPU_THREADS` | `0` | Passed to `WhisperModel(..., cpu_threads=...)`. `0` lets CTranslate2 pick |
 | `PRELOAD_MODELS` | `true` | Warm Whisper and Piper during FastAPI lifespan |
-| `PIPER_VOICE` | `en_GB-alan-medium` | Piper voice id. Keep `en_GB-alba-medium` if that is the desk voice already in use |
+| `PIPER_VOICE` | `en_GB-alan-medium` | Piper voice id `<lang>_<REGION>-<speaker>-<quality>`. The Hugging Face download path is derived from this name. Keep `en_GB-alba-medium` if that is the desk voice already in use |
+| `PIPER_VOICE_BASE_URL` | _(unset)_ | Optional mirror or custom directory URL for `<voice>.onnx` and `<voice>.onnx.json` |
 | `LOCAL_FASTPATH_ENABLED` | `true` | Answer unambiguous time/date (and optional HA) queries without the webhook |
 | `LOCAL_TIMEZONE` | `Europe/London` | IANA timezone used for local time and date replies |
 | `HA_URL` | _(unset)_ | Optional Home Assistant base URL for read-only fast-path lookups |
@@ -104,7 +105,17 @@ docker compose \
   up -d --build
 ```
 
-The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU. Keep using the classic CPU `Dockerfile` on Storenator.
+The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU with Compose `gpus: all`. Keep using the classic CPU `Dockerfile` on Storenator.
+
+On Ubuntu hosts that run **snap Docker**, Compose `gpus: all` fails with an NVIDIA CDI prestart hook error (`invoking the NVIDIA Container Runtime Hook directly ... is not supported`). Use the snap GPU override instead; it sets `runtime: nvidia` plus `NVIDIA_VISIBLE_DEVICES` / `NVIDIA_DRIVER_CAPABILITIES`, and mounts the host timezone database read-only because the CUDA image does not ship tzdata:
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.store.yml \
+  -f docker-compose.store-gpu-snap.yml \
+  up -d --build
+```
 
 ### HTTP helpers
 
@@ -234,6 +245,9 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Time or date questions still wait on the webhook | Leave `LOCAL_FASTPATH_ENABLED=true` and ask a simple question such as “what time is it”. Ambiguous phrasing falls through to Tony. |
 | Home Assistant fast-path never answers | Set both `HA_URL` and `HA_TOKEN`, plus the matching `HA_*_ENTITY`. Any HA error falls back to the webhook. |
 | Store STT still CPU-bound | Set `WHISPER_CPU_THREADS=16`, or use the Store GPU Compose override with `WHISPER_DEVICE=cuda`. |
+| Store GPU start fails on snap Docker | Compose `gpus: all` is unsupported with snap Docker. Use `docker-compose.store-gpu-snap.yml` (`runtime: nvidia`) instead of `docker-compose.store-gpu.yml`. |
+| Bridge fails to start because `LOCAL_TIMEZONE` cannot be loaded | The GPU image needs tzdata or a read-only `/usr/share/zoneinfo` mount. If the timezone database is missing, the bridge logs a warning and falls back to UTC. |
+| Piper preload 404 after changing `PIPER_VOICE` | Use a standard id such as `en_GB-alba-medium`. The download URL is derived from that name. Set `PIPER_VOICE_BASE_URL` only for a custom mirror. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
 | Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |

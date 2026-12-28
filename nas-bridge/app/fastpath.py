@@ -7,11 +7,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from app.config import Settings
+from app.config import Settings, load_timezone
 
 logger = logging.getLogger("tony.bridge")
 
@@ -102,10 +101,7 @@ def _ha_client() -> httpx.AsyncClient:
 
 
 def _local_now(settings: Settings, now: datetime | None) -> datetime:
-    try:
-        zone = ZoneInfo(settings.local_timezone)
-    except ZoneInfoNotFoundError:
-        zone = ZoneInfo("Europe/London")
+    zone = load_timezone(settings.local_timezone)
     if now is None:
         return datetime.now(zone)
     if now.tzinfo is None:

@@ -1,0 +1,27 @@
+# Optional NVIDIA GPU override for Store when Docker is installed from the
+# Ubuntu snap. Snap Docker cannot use Compose `gpus: all` (NVIDIA CDI
+# prestart hook). Use the NVIDIA runtime instead.
+#
+#   docker compose \
+#     -f docker-compose.yml \
+#     -f docker-compose.store.yml \
+#     -f docker-compose.store-gpu-snap.yml \
+#     up -d --build
+#
+# The GPU image includes CUDA 12 + cuDNN so faster-whisper can use device=cuda.
+# The CUDA runtime image does not ship tzdata, so mount the host timezone
+# database read-only for LOCAL_TIMEZONE / the local fast-path.
+
+services:
+  tony-voice:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+    volumes:
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
