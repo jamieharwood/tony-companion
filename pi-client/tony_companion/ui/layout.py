@@ -9,7 +9,8 @@ HEIGHT = 480
 
 MUTE_RECT = (16, 14, 118, 36)
 STYLE_RECT = (666, 14, 118, 36)
-TALK_RECT = (310, 418, 180, 46)
+TALK_RECT = (310, 416, 180, 50)
+SPEAKER_MUTE_RECT = (118, 416, 168, 50)
 STATUS_DOT = (148, 32, 8)
 AVATAR_CENTER = (400, 214)
 AVATAR_RADIUS = 142
@@ -31,6 +32,8 @@ def hit_test(x: int, y: int) -> str | None:
         return "mute"
     if _inside(STYLE_RECT, x, y):
         return "style"
+    if _inside(SPEAKER_MUTE_RECT, x, y):
+        return "speaker_mute"
     if _inside(TALK_RECT, x, y):
         return "talk"
     cx, cy = AVATAR_CENTER

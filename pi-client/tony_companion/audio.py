@@ -7,6 +7,7 @@ import logging
 import math
 import shutil
 import subprocess
+import threading
 import wave
 from dataclasses import dataclass
 from typing import Any
@@ -146,6 +147,43 @@ def pcm16_rms_envelope(pcm: bytes, sample_rate: int, hz: int = 30) -> list[float
     if peak <= 1e-8:
         return [0.0 for _ in values]
     return [min(1.0, value / peak) for value in values]
+
+
+def query_speaker_muted() -> bool:
+    """Return True when PipeWire reports the default sink as muted."""
+    if not shutil.which("wpctl"):
+        return False
+    try:
+        completed = subprocess.run(
+            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    output = f"{completed.stdout or ''} {completed.stderr or ''}"
+    return "[MUTED]" in output.upper()
+
+
+def set_speaker_mute(muted: bool) -> None:
+    """Mute or unmute the default sink without blocking the UI thread."""
+
+    def _apply() -> None:
+        if not shutil.which("wpctl"):
+            return
+        try:
+            subprocess.run(
+                ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"],
+                check=False,
+                capture_output=True,
+                timeout=1.5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return
+
+    threading.Thread(target=_apply, daemon=True, name="tony-speaker-mute").start()
 
 
 def decode_wav(wav_bytes: bytes) -> tuple[np.ndarray, int]:

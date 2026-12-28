@@ -9,6 +9,7 @@ MUTED = (138, 160, 184)
 ACCENT = (94, 224, 197)
 PILL = (24, 36, 50)
 PILL_ACTIVE = (32, 92, 84)
+SPEAKER_MUTED = (196, 58, 72)
 TONY_BLACK = (0, 0, 0)
 CORAL = (255, 62, 81)  # sampled from Tony's chat icon
 CORAL_PINK = (255, 122, 148)

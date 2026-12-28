@@ -52,6 +52,7 @@ class Scene:
         connected: bool,
         caption: str,
         recording: bool,
+        speaker_muted: bool = False,
     ) -> None:
         surface.fill(TONY_BLACK if self.style == "face" else BG)
         if self.crossfade < 1.0:
@@ -90,6 +91,7 @@ class Scene:
             state=state,
             caption=caption,
             recording=recording,
+            speaker_muted=speaker_muted,
         )
 
     def _avatar_surface(
