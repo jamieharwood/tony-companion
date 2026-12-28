@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import pytest
@@ -131,6 +131,22 @@ async def test_date_fastpath_uses_local_timezone():
     )
     assert result is not None
     assert result.reply == "Today is Monday, 28 December 2026."
+
+
+@pytest.mark.asyncio
+async def test_time_fastpath_falls_back_to_utc_without_tzdata(monkeypatch):
+    def missing(name: str):
+        raise ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr("app.config.ZoneInfo", missing)
+    frozen = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    result = await resolve_local_fastpath(
+        _settings(),
+        "what time is it",
+        now=frozen,
+    )
+    assert result is not None
+    assert result.reply == "It's 12:00 pm."
 
 
 @pytest.mark.asyncio

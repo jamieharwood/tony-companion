@@ -107,7 +107,7 @@ docker compose \
 
 The GPU override builds `Dockerfile.gpu` (CUDA 12 + cuDNN runtime), sets `WHISPER_DEVICE=cuda` and `WHISPER_COMPUTE_TYPE=float16`, and requests the NVIDIA GPU with Compose `gpus: all`. Keep using the classic CPU `Dockerfile` on Storenator.
 
-On Ubuntu hosts that run **snap Docker**, Compose `gpus: all` fails with an NVIDIA CDI prestart hook error (`invoking the NVIDIA Container Runtime Hook directly ... is not supported`). Use the snap GPU override instead; it sets `runtime: nvidia` plus `NVIDIA_VISIBLE_DEVICES` / `NVIDIA_DRIVER_CAPABILITIES`:
+On Ubuntu hosts that run **snap Docker**, Compose `gpus: all` fails with an NVIDIA CDI prestart hook error (`invoking the NVIDIA Container Runtime Hook directly ... is not supported`). Use the snap GPU override instead; it sets `runtime: nvidia` plus `NVIDIA_VISIBLE_DEVICES` / `NVIDIA_DRIVER_CAPABILITIES`, and mounts the host timezone database read-only because the CUDA image does not ship tzdata:
 
 ```bash
 docker compose \
@@ -246,6 +246,7 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Home Assistant fast-path never answers | Set both `HA_URL` and `HA_TOKEN`, plus the matching `HA_*_ENTITY`. Any HA error falls back to the webhook. |
 | Store STT still CPU-bound | Set `WHISPER_CPU_THREADS=16`, or use the Store GPU Compose override with `WHISPER_DEVICE=cuda`. |
 | Store GPU start fails on snap Docker | Compose `gpus: all` is unsupported with snap Docker. Use `docker-compose.store-gpu-snap.yml` (`runtime: nvidia`) instead of `docker-compose.store-gpu.yml`. |
+| Bridge fails to start because `LOCAL_TIMEZONE` cannot be loaded | The GPU image needs tzdata or a read-only `/usr/share/zoneinfo` mount. If the timezone database is missing, the bridge logs a warning and falls back to UTC. |
 | Piper preload 404 after changing `PIPER_VOICE` | Use a standard id such as `en_GB-alba-medium`. The download URL is derived from that name. Set `PIPER_VOICE_BASE_URL` only for a custom mirror. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |

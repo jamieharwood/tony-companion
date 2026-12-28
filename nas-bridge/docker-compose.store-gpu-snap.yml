@@ -9,6 +9,8 @@
 #     up -d --build
 #
 # The GPU image includes CUDA 12 + cuDNN so faster-whisper can use device=cuda.
+# The CUDA runtime image does not ship tzdata, so mount the host timezone
+# database read-only for LOCAL_TIMEZONE / the local fast-path.
 
 services:
   tony-voice:
@@ -21,3 +23,5 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+    volumes:
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

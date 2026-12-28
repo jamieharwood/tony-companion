@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from app.config import load_settings
+import logging
+from datetime import timezone
+from zoneinfo import ZoneInfoNotFoundError
+
+import pytest
+
+from app.config import load_settings, load_timezone
 
 
 _WHISPER_ENV = (
@@ -60,3 +66,22 @@ def test_preload_models_truthy_values(monkeypatch):
     assert load_settings().preload_models is True
     monkeypatch.setenv("PRELOAD_MODELS", "off")
     assert load_settings().preload_models is False
+
+
+def test_invalid_local_timezone_is_rejected(monkeypatch):
+    monkeypatch.setenv("LOCAL_TIMEZONE", "Not/AZone")
+    with pytest.raises(ValueError, match="LOCAL_TIMEZONE"):
+        load_settings()
+
+
+def test_missing_tzdata_falls_back_to_utc(monkeypatch, caplog):
+    def missing(name: str):
+        raise ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr("app.config.ZoneInfo", missing)
+    monkeypatch.setenv("LOCAL_TIMEZONE", "Europe/London")
+    with caplog.at_level(logging.WARNING, logger="tony.bridge"):
+        settings = load_settings()
+    assert settings.local_timezone == "UTC"
+    assert "fall back to UTC" in caplog.text
+    assert load_timezone("Europe/London") is timezone.utc
