@@ -18,6 +18,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.audio import decode_wav_bytes, pcm16_from_wav_bytes, rms_envelope
 from app.config import Settings, load_settings
+from app.fastpath import resolve_local_fastpath
+from app.sentences import split_sentences
 from app.session import VALID_MOODS, BridgeState, PendingTurn, RecentTurn
 from app.stt import STTEngine, build_stt
 from app.tts import TTSEngine, build_tts
@@ -118,6 +120,8 @@ def create_app(
             "preload_models": settings.preload_models,
             "piper_voice": settings.piper_voice,
             "pending_turns": len(state.pending),
+            "local_fastpath_enabled": settings.local_fastpath_enabled,
+            "local_timezone": settings.local_timezone,
         }
 
     @app.get("/")
@@ -193,16 +197,15 @@ def create_app(
             return JSONResponse({"status": "matched", "request_id": request_id})
 
         tts_started = time.perf_counter()
-        reply_message = await synthesize_reply(request_id, reply, mood)
+        await broadcast({"type": "state", "state": "speaking", "mood": mood})
+        await stream_reply(None, request_id, reply, mood)
         tts_ms = _elapsed_ms(tts_started)
         logger.info(
-            "turn timing request_id=%s source=reply stt_ms=0.0 tts_ms=%.1f total_ms=%.1f",
+            "turn timing request_id=%s source=reply stt_ms=0.0 tts_ms=%.1f total_ms=%.1f fastpath=false",
             request_id,
             tts_ms,
             tts_ms,
         )
-        await broadcast({"type": "state", "state": "speaking", "mood": mood})
-        await broadcast(reply_message)
         state.remember(
             RecentTurn(
                 request_id=request_id,
@@ -280,6 +283,7 @@ def create_app(
         turn_started = time.perf_counter()
         stt_ms = 0.0
         tts_ms = 0.0
+        fastpath = False
         await emit_state(websocket, "thinking")
         try:
             if not transcript:
@@ -292,47 +296,63 @@ def create_app(
             if not transcript:
                 raise ValueError("Could not transcribe speech")
 
-            loop = asyncio.get_running_loop()
-            future: asyncio.Future = loop.create_future()
-            pending = PendingTurn(
-                request_id=request_id,
-                transcript=transcript,
-                future=future,
-                source=source,
-            )
-            state.pending[request_id] = pending
-            state.remember(RecentTurn(request_id=request_id, transcript=transcript, status="waiting"))
-
             if websocket is not None:
                 await websocket.send_json(
                     {"type": "transcript", "request_id": request_id, "text": transcript}
                 )
 
-            webhook_response = await poster(settings, request_id, transcript)
-            if webhook_response is not None and webhook_response.status_code >= 400:
-                raise RuntimeError(f"Tony webhook returned HTTP {webhook_response.status_code}")
+            local = await resolve_local_fastpath(settings, transcript)
+            if local is not None:
+                fastpath = True
+                reply_text = local.reply
+                mood = local.mood
+                state.remember(
+                    RecentTurn(
+                        request_id=request_id,
+                        transcript=transcript,
+                        reply=reply_text,
+                        mood=mood,
+                        status="fastpath",
+                    )
+                )
+            else:
+                loop = asyncio.get_running_loop()
+                future: asyncio.Future = loop.create_future()
+                pending = PendingTurn(
+                    request_id=request_id,
+                    transcript=transcript,
+                    future=future,
+                    source=source,
+                )
+                state.pending[request_id] = pending
+                state.remember(RecentTurn(request_id=request_id, transcript=transcript, status="waiting"))
 
-            try:
-                reply_payload = await asyncio.wait_for(future, timeout=settings.reply_timeout_seconds)
-            except asyncio.TimeoutError as exc:
-                raise TimeoutError("Timed out waiting for Tony's reply") from exc
+                webhook_response = await poster(settings, request_id, transcript)
+                if webhook_response is not None and webhook_response.status_code >= 400:
+                    raise RuntimeError(f"Tony webhook returned HTTP {webhook_response.status_code}")
 
-            reply_text = str(reply_payload["reply"])
-            mood = str(reply_payload.get("mood") or "neutral")
+                try:
+                    reply_payload = await asyncio.wait_for(future, timeout=settings.reply_timeout_seconds)
+                except asyncio.TimeoutError as exc:
+                    raise TimeoutError("Timed out waiting for Tony's reply") from exc
+
+                reply_text = str(reply_payload["reply"])
+                mood = str(reply_payload.get("mood") or "neutral")
+
             tts_started = time.perf_counter()
-            message = await synthesize_reply(request_id, reply_text, mood)
-            tts_ms = _elapsed_ms(tts_started)
             await emit_state(websocket, "speaking", mood=mood)
-            await deliver(websocket, message)
+            await stream_reply(websocket, request_id, reply_text, mood)
+            tts_ms = _elapsed_ms(tts_started)
             state.update_turn(request_id, reply=reply_text, mood=mood, status="complete")
             await emit_state(websocket, "idle")
             logger.info(
-                "turn timing request_id=%s source=%s stt_ms=%.1f tts_ms=%.1f total_ms=%.1f",
+                "turn timing request_id=%s source=%s stt_ms=%.1f tts_ms=%.1f total_ms=%.1f fastpath=%s",
                 request_id,
                 source,
                 stt_ms,
                 tts_ms,
                 _elapsed_ms(turn_started),
+                "true" if fastpath else "false",
             )
             return {
                 "request_id": request_id,
@@ -342,6 +362,7 @@ def create_app(
                 "timestamp": utc_now_iso(),
                 "stt_ms": round(stt_ms, 1),
                 "tts_ms": round(tts_ms, 1),
+                "fastpath": fastpath,
             }
         except Exception as exc:  # noqa: BLE001 — surface any turn failure to the Pi
             logger.exception("Turn failed")
@@ -367,6 +388,26 @@ def create_app(
             "envelope": envelope,
             "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
         }
+
+    async def stream_reply(
+        websocket: WebSocket | None,
+        request_id: str,
+        reply: str,
+        mood: str,
+    ) -> None:
+        sentences = split_sentences(reply)
+        if len(sentences) <= 1:
+            message = await synthesize_reply(request_id, reply, mood)
+            await deliver(websocket, message)
+            return
+        total = len(sentences)
+        for index, sentence in enumerate(sentences):
+            message = await synthesize_reply(request_id, sentence, mood)
+            message["reply_text"] = reply
+            message["chunk_index"] = index
+            message["chunk_count"] = total
+            message["final"] = index == total - 1
+            await deliver(websocket, message)
 
     async def emit_state(
         websocket: WebSocket | None,

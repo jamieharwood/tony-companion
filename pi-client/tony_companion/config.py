@@ -42,6 +42,16 @@ def _env_int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
+def _avatar_fps() -> int:
+    avatar = _env("AVATAR_FPS")
+    if avatar:
+        return max(1, int(avatar))
+    legacy = _env("TARGET_FPS")
+    if legacy:
+        return max(1, int(legacy))
+    return 30
+
+
 def _capture_backend(value: str) -> str:
     backend = (value or "auto").strip().lower() or "auto"
     if backend not in {"auto", "arecord", "sounddevice"}:
@@ -110,7 +120,7 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         audio_output_device=_env("AUDIO_OUTPUT_DEVICE"),
         audio_capture_backend=_capture_backend(_env("AUDIO_CAPTURE_BACKEND", "auto")),
         vad_rms_threshold=_env_float("VAD_RMS_THRESHOLD", 0.018),
-        vad_silence_ms=_env_int("VAD_SILENCE_MS", 900),
+        vad_silence_ms=_env_int("VAD_SILENCE_MS", 1400),
         vad_min_speech_ms=_env_int("VAD_MIN_SPEECH_MS", 350),
         vad_max_utterance_ms=_env_int("VAD_MAX_UTTERANCE_MS", 15000),
         wake_word_enabled=_env_bool("WAKE_WORD_ENABLED", False),
@@ -121,7 +131,7 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         state_path=default_state_path(),
         screen_width=_env_int("SCREEN_WIDTH", 800),
         screen_height=_env_int("SCREEN_HEIGHT", 480),
-        target_fps=_env_int("TARGET_FPS", 60),
+        target_fps=_avatar_fps(),
         display_rotation=_env("DISPLAY_ROTATION", "auto") or "auto",
         demo=demo,
     )

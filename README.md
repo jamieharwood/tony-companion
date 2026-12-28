@@ -1,6 +1,6 @@
 # Tony Desk Companion
 
-Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi animates a 60 FPS coral Tony avatar (or the Sci-Fi Orb) on the 800×480 panel.
+Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi animates a 30 FPS coral Tony avatar (or the Sci-Fi Orb) on the 800×480 panel.
 
 This repository is public. Copy `.env.example` files to `.env` and keep real webhook secrets, Cloudflare Access tokens, and tunnel credentials out of git.
 
@@ -23,10 +23,10 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
 ```
 
 1. The Pi captures 16 kHz mono PCM after a tap-to-talk (or optional wake word) and streams it to `nas-bridge`.
-2. The bridge transcribes with `faster-whisper`, sets the avatar to `thinking`, and POSTs `{"request_id","transcript","timestamp"}` to `TONY_WEBHOOK_URL` with `Authorization: Bearer <TONY_WEBHOOK_SECRET>` and `X-Hub-Signature-256`.
+2. The bridge transcribes with `faster-whisper`, sets the avatar to `thinking`, and checks the local fast-path. Simple time/date questions, and optional read-only Home Assistant status queries, are answered immediately. Everything else is POSTed as `{"request_id","transcript","timestamp"}` to `TONY_WEBHOOK_URL` with `Authorization: Bearer <TONY_WEBHOOK_SECRET>` and `X-Hub-Signature-256`.
 3. Tony’s routine POSTs `{"request_id","reply","mood"}` to `POST /api/reply`.
-4. The bridge speaks the reply with Piper, builds a 30 Hz RMS envelope, and pushes audio to the Pi.
-5. The Pi plays the WAV on the SP-2000 while the Tony or Orb avatar animates in sync.
+4. The bridge speaks the reply with Piper, builds a 30 Hz RMS envelope, and pushes audio to the Pi. Multi-sentence replies are split on sentence boundaries and streamed one chunk at a time so the first sentence can start while later sentences are still synthesizing. The Piper voice stays resident in memory (`PIPER_VOICE`, typically `en_GB-alba-medium` or `en_GB-alan-medium`).
+5. The Pi queues streamed sentence chunks, plays them back-to-back, and keeps the avatar speaking until the final chunk finishes.
 
 Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` behind a Cloudflare Access service token.
 
@@ -55,7 +55,7 @@ curl -fsS http://127.0.0.1:3016/health
 
 Compose publishes `3016:3016`, loads `.env`, mounts `./data/models` at `/app/models`, and health-checks `GET /health`.
 
-Startup preloads Whisper and Piper when `PRELOAD_MODELS=true` (the default), so the first utterance does not pay a cold-start delay. The container downloads `tiny.en` (int8 CPU, greedy `beam_size=1`) and the British Piper voice `en_GB-alan-medium` into the models volume. Container logs include per-turn `stt_ms` and `tts_ms`.
+Startup preloads Whisper and Piper when `PRELOAD_MODELS=true` (the default), so the first utterance does not pay a cold-start delay. The container downloads `tiny.en` (int8 CPU, greedy `beam_size=1`) and the configured British Piper voice (`en_GB-alan-medium` by default; `en_GB-alba-medium` is supported via `PIPER_VOICE`) into the models volume. Container logs include per-turn `stt_ms`, `tts_ms`, and `fastpath=true/false`.
 
 Open `http://192.168.86.101:3016/` for the dark debug console: connection counts, recent turns, and a **Test Spoken Turn** box that posts a transcript without a microphone.
 
@@ -69,6 +69,14 @@ Open `http://192.168.86.101:3016/` for the dark debug console: connection counts
 | `WHISPER_BEAM_SIZE` | `1` | `1` is greedy decoding |
 | `WHISPER_CPU_THREADS` | `0` | Passed to `WhisperModel(..., cpu_threads=...)`. `0` lets CTranslate2 pick |
 | `PRELOAD_MODELS` | `true` | Warm Whisper and Piper during FastAPI lifespan |
+| `PIPER_VOICE` | `en_GB-alan-medium` | Piper voice id. Keep `en_GB-alba-medium` if that is the desk voice already in use |
+| `LOCAL_FASTPATH_ENABLED` | `true` | Answer unambiguous time/date (and optional HA) queries without the webhook |
+| `LOCAL_TIMEZONE` | `Europe/London` | IANA timezone used for local time and date replies |
+| `HA_URL` | _(unset)_ | Optional Home Assistant base URL for read-only fast-path lookups |
+| `HA_TOKEN` | _(unset)_ | Optional long-lived Home Assistant token. Lookups use `GET /api/states/<entity>` only |
+| `HA_STATUS_ENTITY` | _(unset)_ | Optional entity for “what’s the status” / house status questions |
+| `HA_BATTERY_ENTITY` | _(unset)_ | Optional entity for battery questions |
+| `HA_TEMPERATURE_ENTITY` | _(unset)_ | Optional entity for temperature questions |
 
 ### Store (faster Linux host)
 
@@ -159,7 +167,8 @@ python3 -m tony_companion --windowed --demo
 
 ### Touchscreen
 
-- Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD; tap again to send immediately.
+- Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD (`VAD_SILENCE_MS`, default `1400`); tap again to send immediately.
+- `AVATAR_FPS` defaults to `30` on the Pi 3 so the panel stays cooler and audio/touch stay snappy. Set `AVATAR_FPS=60` if you want the older frame rate.
 - Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
 - Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot is green when the bridge WebSocket is up.
 - Bottom **Mute** sits beside **Talk**. It mutes the speaker with `wpctl set-mute @DEFAULT_AUDIO_SINK@`, stops any playing reply, and skips incoming audio while still showing Tony’s caption. The button reads **Muted** with a coral highlight while the speaker is muted.
@@ -221,7 +230,9 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Choppy Bluetooth HFP | Switch the SP-2000 to USB. Pi 3B Wi-Fi and Bluetooth share a radio. |
 | Bridge `/health` fails | `docker compose logs -f` in `nas-bridge/`. Confirm port 3016 is free. |
 | Pi stays Offline | Check `TONY_WS_URL`, LAN route to the bridge host (`192.168.86.101` on Storenator, or Store), or Cloudflare Access headers on the public URL. |
-| First spoken turn is slow | Confirm `PRELOAD_MODELS=true` and watch startup logs for `STT preload complete` / `TTS preload complete`. Compare later turns with `stt_ms` and `tts_ms`. |
+| First spoken turn is slow | Confirm `PRELOAD_MODELS=true` and watch startup logs for `STT preload complete` / `TTS preload complete`. Compare later turns with `stt_ms`, `tts_ms`, and `fastpath`. |
+| Time or date questions still wait on the webhook | Leave `LOCAL_FASTPATH_ENABLED=true` and ask a simple question such as “what time is it”. Ambiguous phrasing falls through to Tony. |
+| Home Assistant fast-path never answers | Set both `HA_URL` and `HA_TOKEN`, plus the matching `HA_*_ENTITY`. Any HA error falls back to the webhook. |
 | Store STT still CPU-bound | Set `WHISPER_CPU_THREADS=16`, or use the Store GPU Compose override with `WHISPER_DEVICE=cuda`. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
