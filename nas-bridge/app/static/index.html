@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tony Voice Bridge</title>
+  <style>
+    :root {
+      --bg: #0b1016;
+      --panel: #141c26;
+      --line: #243140;
+      --text: #e8eef6;
+      --muted: #8aa0b8;
+      --accent: #5ee0c5;
+      --warn: #f0b429;
+      --bad: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "DejaVu Sans", sans-serif;
+      background: radial-gradient(circle at top, #15202c, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 24px 28px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: 0.04em; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      display: inline-block; margin-right: 8px; background: var(--bad);
+    }
+    .dot.ok { background: var(--accent); }
+    main { padding: 12px 28px 40px; display: grid; gap: 18px; grid-template-columns: 1.1fr 0.9fr; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    h2 { margin: 0 0 12px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
+    .stat { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .stat:last-child { border-bottom: 0; }
+    textarea, button {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: #0e1620;
+      color: var(--text);
+      padding: 12px;
+      font: inherit;
+    }
+    button {
+      margin-top: 10px;
+      background: linear-gradient(180deg, #1f8f7a, #176b5c);
+      border: 0;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .turn { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .turn small { color: var(--muted); }
+    .reply { color: var(--accent); }
+    #log { min-height: 80px; color: var(--muted); white-space: pre-wrap; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tony Voice Bridge</h1>
+    <div><span id="dot" class="dot"></span><span id="status">connecting…</span></div>
+  </header>
+  <main>
+    <section>
+      <h2>Status</h2>
+      <div class="stat"><span>Pi WebSockets</span><strong id="clients">0</strong></div>
+      <div class="stat"><span>STT</span><strong id="stt">—</strong></div>
+      <div class="stat"><span>TTS</span><strong id="tts">—</strong></div>
+      <div class="stat"><span>Pending turns</span><strong id="pending">0</strong></div>
+      <h2 style="margin-top:18px;">Recent turns</h2>
+      <div id="turns">No turns yet.</div>
+    </section>
+    <section>
+      <h2>Test Spoken Turn</h2>
+      <p style="color:var(--muted);margin-top:0;">Sends a transcript to Tony without a microphone. The desk unit will speak the reply if it is connected.</p>
+      <textarea id="transcript" rows="5" placeholder="Hello Tony, what's on my desk today?"></textarea>
+      <button id="send">Send test turn</button>
+      <h2 style="margin-top:18px;">Last result</h2>
+      <div id="log"></div>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    async function refresh() {
+      try {
+        const health = await fetch("/health").then((r) => r.json());
+        $("dot").className = "dot ok";
+        $("status").textContent = health.status;
+        $("clients").textContent = health.pi_clients;
+        $("stt").textContent = health.stt_engine + " / " + health.whisper_model;
+        $("tts").textContent = health.tts_engine + " / " + health.piper_voice;
+        $("pending").textContent = health.pending_turns;
+        const turns = await fetch("/api/turns").then((r) => r.json());
+        if (!turns.turns.length) {
+          $("turns").textContent = "No turns yet.";
+        } else {
+          $("turns").innerHTML = turns.turns.map((t) => (
+            `<div class="turn"><small>${t.request_id} · ${t.status} · ${t.mood}</small><div>${t.transcript || "(broadcast)"}</div><div class="reply">${t.reply || "…"}</div></div>`
+          )).join("");
+        }
+      } catch (err) {
+        $("dot").className = "dot";
+        $("status").textContent = "offline";
+      }
+    }
+    $("send").onclick = async () => {
+      const transcript = $("transcript").value.trim();
+      if (!transcript) return;
+      $("send").disabled = true;
+      $("log").textContent = "Waiting for Tony…";
+      try {
+        const res = await fetch("/api/utterance", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transcript }),
+        });
+        const data = await res.json();
+        $("log").textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        $("log").textContent = String(err);
+      } finally {
+        $("send").disabled = false;
+        refresh();
+      }
+    };
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

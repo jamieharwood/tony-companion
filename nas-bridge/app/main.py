@@ -1,0 +1,328 @@
+"""FastAPI application for the Tony Desk Companion NAS voice bridge."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.audio import decode_wav_bytes, pcm16_from_wav_bytes, rms_envelope
+from app.config import Settings, load_settings
+from app.session import VALID_MOODS, BridgeState, PendingTurn, RecentTurn
+from app.stt import STTEngine, build_stt
+from app.tts import TTSEngine, build_tts
+from app.webhook import post_tony_webhook, utc_now_iso
+
+logger = logging.getLogger("tony.bridge")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def create_app(
+    settings: Settings | None = None,
+    stt: STTEngine | None = None,
+    tts: TTSEngine | None = None,
+    webhook_poster=None,
+) -> FastAPI:
+    settings = settings or load_settings()
+    stt_engine = stt or build_stt(settings)
+    tts_engine = tts or build_tts(settings)
+    poster = webhook_poster or post_tony_webhook
+    state = BridgeState(recent_limit=settings.recent_turns_limit)
+
+    app = FastAPI(title="Tony Desk Companion Bridge", version="1.0.0")
+    app.state.settings = settings
+    app.state.stt = stt_engine
+    app.state.tts = tts_engine
+    app.state.bridge = state
+    app.state.webhook_poster = poster
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "pi_clients": state.client_count,
+            "stt_engine": stt_engine.name,
+            "tts_engine": tts_engine.name,
+            "whisper_model": settings.whisper_model,
+            "piper_voice": settings.piper_voice,
+            "pending_turns": len(state.pending),
+        }
+
+    @app.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/turns")
+    async def recent_turns() -> dict[str, Any]:
+        return {"turns": state.recent_payload(), "pi_clients": state.client_count}
+
+    @app.post("/api/utterance")
+    async def http_utterance(request: Request) -> JSONResponse:
+        content_type = request.headers.get("content-type", "")
+        transcript = ""
+        pcm = b""
+        sample_rate = 16000
+        if "application/json" in content_type:
+            payload = await request.json()
+            transcript = str(payload.get("transcript") or "").strip()
+            if not transcript:
+                raise HTTPException(status_code=400, detail="transcript is required")
+        elif "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file") or form.get("audio") or form.get("wav")
+            if upload is None:
+                raise HTTPException(status_code=400, detail="WAV file is required")
+            data = await upload.read()
+            pcm, sample_rate, _channels = pcm16_from_wav_bytes(data)
+        else:
+            data = await request.body()
+            if not data:
+                raise HTTPException(status_code=400, detail="Provide JSON transcript or WAV audio")
+            if data[:4] == b"RIFF":
+                pcm, sample_rate, _channels = pcm16_from_wav_bytes(data)
+            else:
+                try:
+                    payload = json.loads(data.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise HTTPException(status_code=400, detail="Unsupported utterance payload") from exc
+                transcript = str(payload.get("transcript") or "").strip()
+                if not transcript:
+                    raise HTTPException(status_code=400, detail="transcript is required")
+
+        result = await run_turn(
+            pcm=pcm,
+            sample_rate=sample_rate,
+            transcript=transcript,
+            source="http",
+            websocket=None,
+        )
+        return JSONResponse(result)
+
+    @app.post("/api/reply")
+    async def http_reply(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> JSONResponse:
+        _require_callback_auth(settings, authorization)
+        payload = await request.json()
+        request_id = str(payload.get("request_id") or "").strip()
+        reply = str(payload.get("reply") or "").strip()
+        mood = str(payload.get("mood") or "neutral").strip().lower()
+        if not request_id:
+            raise HTTPException(status_code=400, detail="request_id is required")
+        if not reply:
+            raise HTTPException(status_code=400, detail="reply is required")
+        if mood not in VALID_MOODS:
+            raise HTTPException(status_code=400, detail="mood must be neutral|happy|thinking|alert")
+
+        pending = state.pending.get(request_id)
+        if pending is not None and not pending.future.done():
+            pending.future.set_result({"reply": reply, "mood": mood, "request_id": request_id})
+            return JSONResponse({"status": "matched", "request_id": request_id})
+
+        reply_message = await synthesize_reply(request_id, reply, mood)
+        await broadcast({"type": "state", "state": "speaking", "mood": mood})
+        await broadcast(reply_message)
+        state.remember(
+            RecentTurn(
+                request_id=request_id,
+                transcript="",
+                reply=reply,
+                mood=mood,
+                status="broadcast",
+            )
+        )
+        return JSONResponse({"status": "broadcast", "request_id": request_id, "clients": state.client_count})
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        state.clients.add(websocket)
+        await websocket.send_json({"type": "state", "state": "idle"})
+        buffer = bytearray()
+        recording = False
+        try:
+            while True:
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                if "bytes" in message and message["bytes"] is not None:
+                    if recording:
+                        buffer.extend(message["bytes"])
+                    continue
+                text = message.get("text")
+                if not text:
+                    continue
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    await websocket.send_json({"type": "state", "state": "error", "message": "invalid json"})
+                    continue
+                kind = str(payload.get("type") or "")
+                if kind == "ping":
+                    await websocket.send_json({"type": "pong"})
+                elif kind == "start_utterance":
+                    recording = True
+                    buffer = bytearray()
+                    await websocket.send_json({"type": "state", "state": "listening"})
+                elif kind == "cancel":
+                    recording = False
+                    buffer = bytearray()
+                    await websocket.send_json({"type": "state", "state": "idle"})
+                elif kind == "end_utterance":
+                    recording = False
+                    pcm = bytes(buffer)
+                    buffer = bytearray()
+                    await run_turn(
+                        pcm=pcm,
+                        sample_rate=16000,
+                        transcript="",
+                        source="ws",
+                        websocket=websocket,
+                    )
+                else:
+                    await websocket.send_json(
+                        {"type": "state", "state": "error", "message": f"unknown message {kind}"}
+                    )
+        except WebSocketDisconnect:
+            pass
+        finally:
+            state.clients.discard(websocket)
+
+    async def run_turn(
+        pcm: bytes,
+        sample_rate: int,
+        transcript: str,
+        source: str,
+        websocket: WebSocket | None,
+    ) -> dict[str, Any]:
+        request_id = str(uuid.uuid4())
+        await emit_state(websocket, "thinking")
+        try:
+            if not transcript:
+                if not pcm:
+                    raise ValueError("No audio captured")
+                transcript = await asyncio.to_thread(stt_engine.transcribe, pcm, sample_rate)
+            transcript = (transcript or "").strip()
+            if not transcript:
+                raise ValueError("Could not transcribe speech")
+
+            loop = asyncio.get_running_loop()
+            future: asyncio.Future = loop.create_future()
+            pending = PendingTurn(
+                request_id=request_id,
+                transcript=transcript,
+                future=future,
+                source=source,
+            )
+            state.pending[request_id] = pending
+            state.remember(RecentTurn(request_id=request_id, transcript=transcript, status="waiting"))
+
+            if websocket is not None:
+                await websocket.send_json(
+                    {"type": "transcript", "request_id": request_id, "text": transcript}
+                )
+
+            webhook_response = await poster(settings, request_id, transcript)
+            if webhook_response is not None and webhook_response.status_code >= 400:
+                raise RuntimeError(f"Tony webhook returned HTTP {webhook_response.status_code}")
+
+            try:
+                reply_payload = await asyncio.wait_for(future, timeout=settings.reply_timeout_seconds)
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError("Timed out waiting for Tony's reply") from exc
+
+            reply_text = str(reply_payload["reply"])
+            mood = str(reply_payload.get("mood") or "neutral")
+            message = await synthesize_reply(request_id, reply_text, mood)
+            await emit_state(websocket, "speaking", mood=mood)
+            await deliver(websocket, message)
+            state.update_turn(request_id, reply=reply_text, mood=mood, status="complete")
+            await emit_state(websocket, "idle")
+            return {
+                "request_id": request_id,
+                "transcript": transcript,
+                "reply": reply_text,
+                "mood": mood,
+                "timestamp": utc_now_iso(),
+            }
+        except Exception as exc:  # noqa: BLE001 — surface any turn failure to the Pi
+            logger.exception("Turn failed")
+            state.update_turn(request_id, status="error")
+            await emit_state(websocket, "error", message=str(exc))
+            await emit_state(websocket, "idle")
+            if websocket is None:
+                raise HTTPException(status_code=504 if isinstance(exc, TimeoutError) else 500, detail=str(exc)) from exc
+            return {"request_id": request_id, "error": str(exc)}
+        finally:
+            state.pending.pop(request_id, None)
+
+    async def synthesize_reply(request_id: str, reply: str, mood: str) -> dict[str, Any]:
+        wav_bytes, sample_rate = await asyncio.to_thread(tts_engine.synthesize, reply)
+        pcm, wav_rate, _channels = decode_wav_bytes(wav_bytes)
+        envelope = rms_envelope(pcm, wav_rate)
+        return {
+            "type": "reply",
+            "request_id": request_id,
+            "text": reply,
+            "mood": mood,
+            "sample_rate": wav_rate or sample_rate,
+            "envelope": envelope,
+            "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
+        }
+
+    async def emit_state(
+        websocket: WebSocket | None,
+        new_state: str,
+        message: str | None = None,
+        mood: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"type": "state", "state": new_state}
+        if message:
+            payload["message"] = message
+        if mood:
+            payload["mood"] = mood
+        if websocket is not None:
+            await websocket.send_json(payload)
+        else:
+            await broadcast(payload)
+
+    async def deliver(websocket: WebSocket | None, payload: dict[str, Any]) -> None:
+        if websocket is not None:
+            await websocket.send_json(payload)
+        else:
+            await broadcast(payload)
+
+    async def broadcast(payload: dict[str, Any]) -> None:
+        stale: list[WebSocket] = []
+        for client in list(state.clients):
+            try:
+                await client.send_json(payload)
+            except Exception:  # noqa: BLE001
+                stale.append(client)
+        for client in stale:
+            state.clients.discard(client)
+
+    return app
+
+
+def _require_callback_auth(settings: Settings, authorization: str | None) -> None:
+    if not settings.callback_auth_required:
+        return
+    expected = f"Bearer {settings.bridge_callback_token}"
+    if authorization != expected:
+        raise HTTPException(status_code=401, detail="Invalid callback token")
+
+
+app = create_app()

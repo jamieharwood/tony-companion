@@ -1,0 +1,116 @@
+"""Pi client configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _load_dotenv() -> None:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    for candidate in (Path.cwd() / ".env", Path(__file__).resolve().parents[1] / ".env"):
+        if candidate.exists():
+            load_dotenv(candidate)
+            return
+
+
+def _env(name: str, default: str = "") -> str:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip()
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _env(name)
+    if not raw:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = _env(name)
+    return float(raw) if raw else default
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _env(name)
+    return int(raw) if raw else default
+
+
+@dataclass
+class ClientConfig:
+    ws_url: str
+    cf_access_client_id: str
+    cf_access_client_secret: str
+    bridge_ws_token: str
+    sample_rate: int
+    channels: int
+    audio_input_device: str
+    audio_output_device: str
+    vad_rms_threshold: float
+    vad_silence_ms: int
+    vad_min_speech_ms: int
+    vad_max_utterance_ms: int
+    wake_word_enabled: bool
+    wake_word_model: str
+    wake_word_threshold: float
+    fullscreen: bool
+    avatar_style: str
+    state_path: Path
+    screen_width: int
+    screen_height: int
+    target_fps: int
+    demo: bool = False
+
+    def websocket_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if self.cf_access_client_id and self.cf_access_client_secret:
+            headers["CF-Access-Client-Id"] = self.cf_access_client_id
+            headers["CF-Access-Client-Secret"] = self.cf_access_client_secret
+        if self.bridge_ws_token:
+            headers["Authorization"] = f"Bearer {self.bridge_ws_token}"
+        return headers
+
+
+def default_state_path() -> Path:
+    override = _env("STATE_PATH")
+    if override:
+        return Path(override)
+    return Path.home() / ".config" / "tony-companion" / "state.json"
+
+
+def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> ClientConfig:
+    _load_dotenv()
+    style = _env("AVATAR_STYLE", "face").lower()
+    if style not in {"face", "orb"}:
+        style = "face"
+    resolved_fullscreen = _env_bool("FULLSCREEN", True) if fullscreen is None else fullscreen
+    return ClientConfig(
+        ws_url=_env("TONY_WS_URL", "ws://192.168.86.101:3016/ws"),
+        cf_access_client_id=_env("CF_ACCESS_CLIENT_ID"),
+        cf_access_client_secret=_env("CF_ACCESS_CLIENT_SECRET"),
+        bridge_ws_token=_env("BRIDGE_WS_TOKEN"),
+        sample_rate=_env_int("SAMPLE_RATE", 16000),
+        channels=_env_int("CHANNELS", 1),
+        audio_input_device=_env("AUDIO_INPUT_DEVICE"),
+        audio_output_device=_env("AUDIO_OUTPUT_DEVICE"),
+        vad_rms_threshold=_env_float("VAD_RMS_THRESHOLD", 0.018),
+        vad_silence_ms=_env_int("VAD_SILENCE_MS", 900),
+        vad_min_speech_ms=_env_int("VAD_MIN_SPEECH_MS", 350),
+        vad_max_utterance_ms=_env_int("VAD_MAX_UTTERANCE_MS", 15000),
+        wake_word_enabled=_env_bool("WAKE_WORD_ENABLED", False),
+        wake_word_model=_env("WAKE_WORD_MODEL", "hey_jarvis"),
+        wake_word_threshold=_env_float("WAKE_WORD_THRESHOLD", 0.5),
+        fullscreen=resolved_fullscreen,
+        avatar_style=style,
+        state_path=default_state_path(),
+        screen_width=_env_int("SCREEN_WIDTH", 800),
+        screen_height=_env_int("SCREEN_HEIGHT", 480),
+        target_fps=_env_int("TARGET_FPS", 60),
+        demo=demo,
+    )
