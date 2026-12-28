@@ -13,6 +13,11 @@ from typing import Any
 from tony_companion.audio import AudioIO, decode_wav, pcm16_rms_envelope
 from tony_companion.config import load_config
 from tony_companion.persist import load_style, save_style
+from tony_companion.ui.display import (
+    finger_to_native,
+    native_to_logical,
+    resolve_rotation,
+)
 from tony_companion.ui.layout import HEIGHT, WIDTH, hit_test
 from tony_companion.ui.scene import Scene
 from tony_companion.vad import VoiceActivityDetector
@@ -128,7 +133,7 @@ class CompanionApp:
                 self._handle_reply(message)
 
     def update(self, dt: float) -> None:
-        self.scene.update(dt)
+        self.scene.update(dt, state=self.state, amplitude=self.amplitude)
         self.pump_bridge()
         if self.state == "speaking" and self.envelope:
             elapsed = time.monotonic() - self.envelope_started
@@ -223,24 +228,49 @@ class CompanionApp:
         flags = pygame.FULLSCREEN if self.config.fullscreen and not self.config.demo else 0
         pygame.init()
         pygame.display.set_caption("Tony Desk Companion")
-        screen = pygame.display.set_mode((self.config.screen_width, self.config.screen_height), flags)
+        if flags:
+            screen = pygame.display.set_mode((0, 0), flags)
+        else:
+            screen = pygame.display.set_mode((self.config.screen_width, self.config.screen_height), flags)
+        native_width, native_height = screen.get_size()
+        rotation = resolve_rotation(self.config.display_rotation, native_width, native_height)
+        canvas = pygame.Surface((WIDTH, HEIGHT)).convert()
         clock = pygame.time.Clock()
+        last_tick = time.monotonic()
+        logger.info(
+            "Display native=%sx%s rotation=%s logical=%sx%s",
+            native_width,
+            native_height,
+            rotation,
+            WIDTH,
+            HEIGHT,
+        )
         if self.bridge:
             self.bridge.start()
         try:
             while self.running:
-                dt = clock.tick(self.config.target_fps) / 1000.0
+                clock.tick(self.config.target_fps)
+                now = time.monotonic()
+                dt = max(0.0, min(0.05, now - last_tick))
+                last_tick = now
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT:
                         self.running = False
                     elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                         self.running = False
                     elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        self.handle_tap(*event.pos)
+                        lx, ly = native_to_logical(
+                            event.pos[0],
+                            event.pos[1],
+                            native_width,
+                            native_height,
+                            rotation,
+                        )
+                        self.handle_tap(lx, ly)
                     elif event.type == pygame.FINGERDOWN:
-                        x = int(event.x * self.config.screen_width)
-                        y = int(event.y * self.config.screen_height)
-                        self.handle_tap(x, y)
+                        nx, ny = finger_to_native(event.x, event.y, native_width, native_height)
+                        lx, ly = native_to_logical(nx, ny, native_width, native_height, rotation)
+                        self.handle_tap(lx, ly)
                 if (
                     self.wake.available
                     and not self.muted
@@ -252,12 +282,20 @@ class CompanionApp:
                     if self.wake.heard(chunk):
                         self.start_recording()
                 self.update(dt)
-                self.render(screen)
+                self.render(canvas)
+                self._present(screen, canvas, rotation)
                 pygame.display.flip()
         finally:
             if self.bridge:
                 self.bridge.stop()
             pygame.quit()
+
+    def _present(self, screen, canvas, rotation: int) -> None:
+        if rotation == 0:
+            screen.blit(canvas, (0, 0))
+            return
+        rotated = pygame.transform.rotate(canvas, -rotation)
+        screen.blit(rotated, (0, 0))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

@@ -9,6 +9,7 @@ User=pi
 WorkingDirectory=/home/pi/tony-companion/pi-client
 Environment=SDL_VIDEODRIVER=kmsdrm
 Environment=FULLSCREEN=true
+Environment=DISPLAY_ROTATION=auto
 EnvironmentFile=-/home/pi/tony-companion/pi-client/.env
 ExecStart=/home/pi/tony-companion/pi-client/.venv/bin/python -m tony_companion --fullscreen
 Restart=on-failure

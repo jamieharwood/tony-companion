@@ -58,17 +58,17 @@ def test_tony_face_uses_chat_icon_coral(pygame_display):
                 coral_hits += 1
     assert coral_hits >= 8
     assert CORAL == (255, 62, 81)
-    assert len(BODY_CONTOUR) >= 64
+    assert 44 <= len(BODY_CONTOUR) <= 56
     assert style_pill_label("face") == "Tony"
     assert style_pill_label("orb") == "Orb"
 
 
 def test_tony_blink_and_look_are_smooth():
     assert blink_amount(0.4) == 0.0
-    mid_blink = blink_amount(4.1 - 0.09)
+    mid_blink = blink_amount(2.28)
     assert 0.2 < mid_blink <= 1.0
-    left = idle_look(1.6)
-    right = idle_look(5.0)
+    left = idle_look(5.4)
+    right = idle_look(6.3)
     assert left[0] < -0.4
     assert right[0] > 0.4
     avatar = FaceAvatar()

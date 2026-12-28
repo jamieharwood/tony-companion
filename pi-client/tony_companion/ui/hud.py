@@ -21,11 +21,23 @@ class Hud:
     def __init__(self) -> None:
         self.small = None
         self.medium = None
+        self._text_cache: dict[tuple[int, str, tuple[int, int, int]], pygame.Surface] = {}
+        self._pill_cache: dict[tuple[tuple[int, int, int, int], str, bool], pygame.Surface] = {}
+        self._talk_cache: dict[tuple[str, bool], pygame.Surface] = {}
+        self._caption_panel: pygame.Surface | None = None
 
     def ensure_fonts(self) -> None:
         if self.small is None:
             self.small = _font(16)
             self.medium = _font(20)
+
+    def _text(self, font: pygame.font.Font, label: str, color: tuple[int, int, int]) -> pygame.Surface:
+        key = (id(font), label, color)
+        cached = self._text_cache.get(key)
+        if cached is None:
+            cached = font.render(label, True, color)
+            self._text_cache[key] = cached
+        return cached
 
     def draw(
         self,
@@ -44,28 +56,50 @@ class Hud:
         self._pill(surface, STYLE_RECT, style_pill_label(style), active=True)
         color = ACCENT if connected else (255, 107, 107)
         pygame.draw.circle(surface, color, (STATUS_DOT[0], STATUS_DOT[1]), STATUS_DOT[2])
-        status = self.small.render("Online" if connected else "Offline", True, MUTED)
+        status = self._text(self.small, "Online" if connected else "Offline", MUTED)
         surface.blit(status, (164, 22))
 
         caption_rect = pygame.Rect(*CAPTION_RECT)
-        pygame.draw.rect(surface, PANEL, caption_rect, border_radius=12)
+        if self._caption_panel is None:
+            panel = pygame.Surface((caption_rect.w, caption_rect.h), pygame.SRCALPHA)
+            pygame.draw.rect(panel, PANEL, panel.get_rect(), border_radius=12)
+            self._caption_panel = panel
+        surface.blit(self._caption_panel, caption_rect.topleft)
         text = caption or self._default_caption(state, recording)
-        rendered = self.small.render(text[:78], True, TEXT)
+        rendered = self._text(self.small, text[:78], TEXT)
         surface.blit(rendered, (caption_rect.x + 14, caption_rect.y + 12))
 
         talk_rect = pygame.Rect(*TALK_RECT)
-        talk_color = state_color("listening") if recording else PILL_ACTIVE
-        pygame.draw.rect(surface, talk_color, talk_rect, border_radius=18)
-        label = "Send" if recording else "Talk"
-        talk_text = self.medium.render(label, True, TEXT)
-        surface.blit(talk_text, talk_text.get_rect(center=talk_rect.center))
+        talk = self._talk_button(recording)
+        surface.blit(talk, talk_rect.topleft)
 
     def _pill(self, surface: pygame.Surface, rect: tuple[int, int, int, int], label: str, active: bool) -> None:
         assert self.small is not None
-        box = pygame.Rect(*rect)
-        pygame.draw.rect(surface, PILL_ACTIVE if active else PILL, box, border_radius=16)
-        text = self.small.render(label, True, TEXT)
-        surface.blit(text, text.get_rect(center=box.center))
+        key = (rect, label, active)
+        cached = self._pill_cache.get(key)
+        if cached is None:
+            box = pygame.Rect(*rect)
+            cached = pygame.Surface((box.w, box.h), pygame.SRCALPHA)
+            pygame.draw.rect(cached, PILL_ACTIVE if active else PILL, cached.get_rect(), border_radius=16)
+            text = self._text(self.small, label, TEXT)
+            cached.blit(text, text.get_rect(center=cached.get_rect().center))
+            self._pill_cache[key] = cached
+        surface.blit(cached, (rect[0], rect[1]))
+
+    def _talk_button(self, recording: bool) -> pygame.Surface:
+        assert self.medium is not None
+        label = "Send" if recording else "Talk"
+        key = (label, recording)
+        cached = self._talk_cache.get(key)
+        if cached is None:
+            talk_rect = pygame.Rect(*TALK_RECT)
+            cached = pygame.Surface((talk_rect.w, talk_rect.h), pygame.SRCALPHA)
+            talk_color = state_color("listening") if recording else PILL_ACTIVE
+            pygame.draw.rect(cached, talk_color, cached.get_rect(), border_radius=18)
+            talk_text = self._text(self.medium, label, TEXT)
+            cached.blit(talk_text, talk_text.get_rect(center=cached.get_rect().center))
+            self._talk_cache[key] = cached
+        return cached
 
     def _default_caption(self, state: str, recording: bool) -> str:
         if recording or state == "listening":
