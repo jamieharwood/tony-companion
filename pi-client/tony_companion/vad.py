@@ -21,7 +21,7 @@ class VoiceActivityDetector:
         self,
         sample_rate: int = 16000,
         rms_threshold: float = 0.018,
-        silence_ms: int = 900,
+        silence_ms: int = 1400,
         min_speech_ms: int = 350,
         max_utterance_ms: int = 15000,
     ) -> None:
