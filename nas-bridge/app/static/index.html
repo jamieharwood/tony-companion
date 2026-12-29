@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Tony Voice Bridge</title>
+  <title>{{ASSISTANT_NAME}} Voice Bridge</title>
   <style>
     :root {
       --bg: #0b1016;
@@ -71,7 +71,7 @@
 </head>
 <body>
   <header>
-    <h1>Tony Voice Bridge</h1>
+    <h1>{{ASSISTANT_NAME}} Voice Bridge</h1>
     <div><span id="dot" class="dot"></span><span id="status">connecting…</span></div>
   </header>
   <main>
@@ -86,8 +86,8 @@
     </section>
     <section>
       <h2>Test Spoken Turn</h2>
-      <p style="color:var(--muted);margin-top:0;">Sends a transcript to Tony without a microphone. The desk unit will speak the reply if it is connected.</p>
-      <textarea id="transcript" rows="5" placeholder="Hello Tony, what's on my desk today?"></textarea>
+      <p style="color:var(--muted);margin-top:0;">Sends a transcript to {{ASSISTANT_NAME}} without a microphone. The desk unit will speak the reply if it is connected.</p>
+      <textarea id="transcript" rows="5" placeholder="Hello {{ASSISTANT_NAME}}, what's on my desk today?"></textarea>
       <button id="send">Send test turn</button>
       <h2 style="margin-top:18px;">Last result</h2>
       <div id="log"></div>
@@ -121,7 +121,7 @@
       const transcript = $("transcript").value.trim();
       if (!transcript) return;
       $("send").disabled = true;
-      $("log").textContent = "Waiting for Tony…";
+      $("log").textContent = "Waiting for {{ASSISTANT_NAME}}…";
       try {
         const res = await fetch("/api/utterance", {
           method: "POST",

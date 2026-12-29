@@ -86,6 +86,7 @@ class ClientConfig:
     target_fps: int
     display_rotation: str = "auto"
     demo: bool = False
+    assistant_name: str = "Tony"
 
     def websocket_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -136,4 +137,5 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         target_fps=_avatar_fps(),
         display_rotation=_env("DISPLAY_ROTATION", "auto") or "auto",
         demo=demo,
+        assistant_name=_env("ASSISTANT_NAME", "Tony") or "Tony",
     )

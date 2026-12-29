@@ -92,6 +92,7 @@ class Settings:
     ha_status_entity: str = ""
     ha_battery_entity: str = ""
     ha_temperature_entity: str = ""
+    assistant_name: str = "Tony"
 
     @property
     def callback_auth_required(self) -> bool:
@@ -151,4 +152,5 @@ def load_settings() -> Settings:
         ha_status_entity=_env("HA_STATUS_ENTITY"),
         ha_battery_entity=_env("HA_BATTERY_ENTITY"),
         ha_temperature_entity=_env("HA_TEMPERATURE_ENTITY"),
+        assistant_name=_env("ASSISTANT_NAME", "Tony") or "Tony",
     )

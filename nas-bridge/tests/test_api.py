@@ -4,7 +4,13 @@ import threading
 import time
 
 
+from fastapi.testclient import TestClient
+
 from app.audio import sine_pcm16, wav_bytes_from_pcm16
+from app.main import create_app
+from app.stt import FakeSTT
+from app.tts import FakeTTS
+from tests.conftest import make_settings
 
 
 def _complete_pending(client, reply="Lamp is on.", mood="happy", timeout=2.5):
@@ -35,6 +41,24 @@ def test_debug_console_is_served(client):
     assert response.status_code == 200
     assert "Test Spoken Turn" in response.text
     assert "Tony Voice Bridge" in response.text
+
+
+def test_debug_console_uses_assistant_name_jarvis():
+    app = create_app(
+        settings=make_settings(assistant_name="Jarvis"),
+        stt=FakeSTT("Turn on the desk lamp."),
+        tts=FakeTTS(),
+        webhook_poster=lambda *args, **kwargs: None,
+    )
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "Jarvis Voice Bridge" in response.text
+        assert "Sends a transcript to Jarvis without a microphone." in response.text
+        assert "Hello Jarvis, what's on my desk today?" in response.text
+        assert "Waiting for Jarvis…" in response.text
+        assert "Tony Voice Bridge" not in response.text
+        assert app.title == "Jarvis Desk Companion Bridge"
 
 
 def test_http_transcript_turn_roundtrip(client, captured_webhooks):

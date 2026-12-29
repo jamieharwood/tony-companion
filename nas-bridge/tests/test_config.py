@@ -18,6 +18,9 @@ _WHISPER_ENV = (
     "PRELOAD_MODELS",
     "STT_ENGINE",
     "TTS_ENGINE",
+    "ASSISTANT_NAME",
+    "TONY_WEBHOOK_URL",
+    "TONY_WEBHOOK_SECRET",
 )
 
 
@@ -72,6 +75,26 @@ def test_invalid_local_timezone_is_rejected(monkeypatch):
     monkeypatch.setenv("LOCAL_TIMEZONE", "Not/AZone")
     with pytest.raises(ValueError, match="LOCAL_TIMEZONE"):
         load_settings()
+
+
+def test_assistant_name_defaults_to_tony(monkeypatch):
+    _clear_whisper_env(monkeypatch)
+    assert load_settings().assistant_name == "Tony"
+
+
+def test_assistant_name_env_override(monkeypatch):
+    _clear_whisper_env(monkeypatch)
+    monkeypatch.setenv("ASSISTANT_NAME", "Jarvis")
+    assert load_settings().assistant_name == "Jarvis"
+
+
+def test_webhook_url_and_secret_load_from_env(monkeypatch):
+    _clear_whisper_env(monkeypatch)
+    monkeypatch.setenv("TONY_WEBHOOK_URL", "https://example.invalid/custom-webhook")
+    monkeypatch.setenv("TONY_WEBHOOK_SECRET", "custom-secret")
+    settings = load_settings()
+    assert settings.tony_webhook_url == "https://example.invalid/custom-webhook"
+    assert settings.tony_webhook_secret == "custom-secret"
 
 
 def test_missing_tzdata_falls_back_to_utc(monkeypatch, caplog):

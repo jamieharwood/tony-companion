@@ -11,6 +11,7 @@ _CLIENT_ENV = (
     "WAKE_WORD_MODEL",
     "WAKE_WORD_THRESHOLD",
     "WAKE_WORD_INFERENCE_FRAMES",
+    "ASSISTANT_NAME",
 )
 
 
@@ -76,3 +77,21 @@ def test_wake_word_env_overrides(monkeypatch):
     assert config.wake_word_model == "/opt/tony/hey_tony.onnx"
     assert config.wake_word_threshold == 0.7
     assert config.wake_word_inference_frames == 2
+
+
+def test_assistant_name_defaults_to_tony(monkeypatch):
+    _clear_client_env(monkeypatch)
+    config = load_config(demo=True, fullscreen=False)
+    assert config.assistant_name == "Tony"
+
+
+def test_assistant_name_env_override(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("ASSISTANT_NAME", "Jarvis")
+    assert load_config(demo=True, fullscreen=False).assistant_name == "Jarvis"
+
+
+def test_blank_assistant_name_falls_back_to_tony(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("ASSISTANT_NAME", "   ")
+    assert load_config(demo=True, fullscreen=False).assistant_name == "Tony"

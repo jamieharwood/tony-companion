@@ -4,6 +4,8 @@ Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixe
 
 This repository is public. Copy `.env.example` files to `.env` and keep real webhook secrets, Cloudflare Access tokens, and tunnel credentials out of git.
 
+The displayed assistant name defaults to `Tony`. Set `ASSISTANT_NAME` on both the Pi client and the NAS bridge to rebrand user-visible strings (for example `Jarvis`) without code edits. Package names, services, paths, and `TONY_*` env var prefixes stay unchanged.
+
 ## Architecture
 
 ```
@@ -48,6 +50,7 @@ The NAS Docker builder is the classic builder. The Dockerfile avoids BuildKit-on
 cd nas-bridge
 cp .env.example .env
 # Edit .env: set TONY_WEBHOOK_URL and TONY_WEBHOOK_SECRET.
+# Optionally set ASSISTANT_NAME (default Tony) for the debug console and messages.
 # Leave BRIDGE_CALLBACK_TOKEN empty or set a long random value.
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3016/health
@@ -58,6 +61,14 @@ Compose publishes `3016:3016`, loads `.env`, mounts `./data/models` at `/app/mod
 Startup preloads Whisper and Piper when `PRELOAD_MODELS=true` (the default), so the first utterance does not pay a cold-start delay. The container downloads `tiny.en` (int8 CPU, greedy `beam_size=1`) and the configured British Piper voice (`en_GB-alan-medium` by default; `en_GB-alba-medium` is supported via `PIPER_VOICE`) into the models volume. Container logs include per-turn `stt_ms`, `tts_ms`, and `fastpath=true/false`.
 
 Open `http://192.168.86.101:3016/` for the dark debug console: connection counts, recent turns, and a **Test Spoken Turn** box that posts a transcript without a microphone.
+
+### Bridge identity and webhook
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `ASSISTANT_NAME` | `Tony` | User-visible name in the debug console title, prompts, and timeout/error messages |
+| `TONY_WEBHOOK_URL` | _(required)_ | Outbound webhook URL that receives `{"request_id","transcript","timestamp"}` |
+| `TONY_WEBHOOK_SECRET` | _(required)_ | Shared secret sent as `Authorization: Bearer …` and used for `X-Hub-Signature-256` |
 
 ### STT / TTS environment
 
@@ -163,7 +174,7 @@ sudo reboot
 
 The HyperPixel 4.0 KMSDRM mode is natively **480×800 portrait**. `DISPLAY_ROTATION=auto` (the default) rotates the 800×480 UI by 90° when the native width is smaller than the height, and remaps Goodix touch coordinates with the inverse transform. Override with `0`, `90`, `180`, or `270` if the panel is mounted differently.
 
-After reboot, edit `pi-client/.env` (copied from `.env.example`) and start:
+After reboot, edit `pi-client/.env` (copied from `.env.example`) and start. Set `ASSISTANT_NAME` there if the HUD should show a name other than `Tony`:
 
 ```bash
 sudo systemctl start tony-companion.service
@@ -181,7 +192,7 @@ python3 -m tony_companion --windowed --demo
 - Tap the avatar or **Talk** to start recording. With `WAKE_WORD_ENABLED=true`, saying the wake phrase also starts the same turn. Silence auto-stops via RMS VAD (`VAD_SILENCE_MS`, default `1400`); tap again to send immediately.
 - Wake-word detection is ignored while recording, waiting for a reply, speaking (including streamed TTS chunks), and for a short cooldown after playback so Tony does not trigger himself.
 - `AVATAR_FPS` defaults to `30` on the Pi 3 so the panel stays cooler and audio/touch stay snappy. Set `AVATAR_FPS=60` if you want the older frame rate.
-- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
+- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The face-style pill label is `ASSISTANT_NAME` (default **Tony**). The default face style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
 - Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot is green when the bridge WebSocket is up.
 - Bottom **Mute** sits beside **Talk**. It mutes the speaker with `wpctl set-mute @DEFAULT_AUDIO_SINK@`, stops any playing reply, and skips incoming audio while still showing Tony’s caption. The button reads **Muted** with a coral highlight while the speaker is muted.
 - The bottom caption bar shows the transcript and Tony’s reply.
