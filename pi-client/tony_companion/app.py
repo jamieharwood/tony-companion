@@ -69,6 +69,8 @@ class CompanionApp:
         self._record_thread: threading.Thread | None = None
         self._play_thread: threading.Thread | None = None
         self._chunks: list[bytes] = []
+        self._utterance_bytes = 0
+        self._utterance_cap = 0
         self._speech_queue: list[dict[str, Any]] = []
         self._speech_playing = False
         self._speech_final = False
@@ -76,17 +78,33 @@ class CompanionApp:
         self._speech_generation = 0
         self._wake_cooldown_until = 0.0
 
-    def start_recording(self) -> None:
+    def start_recording(self, *, from_wake: bool = False) -> None:
         if self.muted or self.recording or self.state in {"thinking", "speaking"}:
             return
+        preroll = b""
+        if from_wake and self.wake.available:
+            preroll = self.wake.take_preroll()
+        elif self.wake.available:
+            self.wake.take_preroll()
         self._pause_wake_word(release_mic=False)
         self.recording = True
         self.state = "listening"
         self.caption = "Listening…"
         self._chunks = []
+        self._utterance_bytes = 0
+        self._utterance_cap = self._utterance_byte_cap(preroll_bytes=len(preroll) if from_wake else 0)
         self.vad.reset()
+        self._reset_capture_stats()
         if self.bridge:
             self.bridge.send_json({"type": "start_utterance"})
+        if preroll:
+            if not self._append_utterance_audio(preroll, feed_vad=False):
+                self.stop_recording(send=True)
+                return
+            # Keep wake-word speech for end-of-speech, but start the VAD clock
+            # at the detection point so Talk and wake turns share the same max.
+            self.vad.feed(preroll)
+            self.vad.elapsed_ms = 0.0
         if self.config.demo:
             return
         self._record_thread = threading.Thread(target=self._capture_loop, daemon=True)
@@ -203,12 +221,11 @@ class CompanionApp:
                 capture = self.audio.start_capture(frames)
             while self.recording and self.running:
                 chunk = capture.read(frames)
-                self._chunks.append(chunk)
                 self.amplitude = min(1.0, max(0.0, capture.last_rms))
-                if self.bridge:
-                    self.bridge.send_bytes(chunk)
-                decision = self.vad.feed(chunk)
-                if decision in {"stop", "timeout"}:
+                if not self._append_utterance_audio(chunk, feed_vad=True):
+                    self.stop_recording(send=True)
+                    break
+                if self.vad.elapsed_ms >= self.vad.max_utterance_ms:
                     self.stop_recording(send=True)
                     break
         except Exception:
@@ -418,7 +435,7 @@ class CompanionApp:
         while self.wake.poll_detection():
             detected = True
         if detected and self._can_accept_wake():
-            self.start_recording()
+            self.start_recording(from_wake=True)
             return
         self._sync_wake_word()
 
@@ -432,6 +449,61 @@ class CompanionApp:
     def _pause_wake_word(self, *, release_mic: bool) -> None:
         if self.wake.available:
             self.wake.pause(release_mic=release_mic)
+
+    def _utterance_byte_cap(self, *, preroll_bytes: int = 0) -> int:
+        max_ms = max(0, int(self.config.vad_max_utterance_ms))
+        max_bytes = int(self.config.sample_rate * 2 * max_ms / 1000.0)
+        return max(0, max_bytes) + max(0, int(preroll_bytes))
+
+    def _reset_capture_stats(self) -> None:
+        if self.audio is None:
+            return
+        capture = self.audio.active_capture() if hasattr(self.audio, "active_capture") else None
+        reset = getattr(capture, "reset_stats", None)
+        if callable(reset):
+            reset()
+
+    def _append_utterance_audio(self, chunk: bytes, *, feed_vad: bool) -> bool:
+        """Keep, send, and VAD-feed one chunk. Return False when the hard cap is hit."""
+        if not chunk:
+            return True
+        cap = self._utterance_cap
+        remaining = cap - self._utterance_bytes if cap > 0 else len(chunk)
+        truncated = False
+        if cap > 0 and remaining <= 0:
+            logger.warning(
+                "Utterance exceeded max length (%s bytes); truncating and stopping",
+                cap,
+            )
+            return False
+        if cap > 0 and len(chunk) > remaining:
+            even = remaining - (remaining % 2)
+            logger.warning(
+                "Utterance exceeded max length (%s bytes); truncating chunk from %s to %s bytes",
+                cap,
+                len(chunk),
+                even,
+            )
+            chunk = chunk[:even]
+            truncated = True
+            if not chunk:
+                return False
+        self._chunks.append(chunk)
+        self._utterance_bytes += len(chunk)
+        if self.bridge:
+            self.bridge.send_bytes(chunk)
+        if feed_vad:
+            decision = self.vad.feed(chunk)
+            if decision in {"stop", "timeout"}:
+                return False
+        if truncated or (cap > 0 and self._utterance_bytes >= cap):
+            if not truncated:
+                logger.warning(
+                    "Utterance reached max length (%s bytes); stopping",
+                    cap,
+                )
+            return False
+        return True
 
     def _sync_wake_word(self) -> None:
         if not self.wake.available or self.audio is None:

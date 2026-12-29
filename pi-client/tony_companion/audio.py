@@ -360,6 +360,18 @@ class ContinuousCapture:
             self._ingest(pcm)
         return pcm
 
+    def reset_stats(self) -> None:
+        """Start a new turn's byte/duration counters without closing the mic."""
+        with self._lock:
+            if self._closed:
+                return
+            self._bytes = 0
+            self._sample_count = 0
+            self._sum_squares = 0.0
+            self._peak = 0
+            self.last_rms = 0.0
+            self._stats = None
+
     def _ingest(self, pcm: bytes) -> None:
         samples = np.frombuffer(pcm, dtype=np.int16)
         self._bytes += len(pcm)

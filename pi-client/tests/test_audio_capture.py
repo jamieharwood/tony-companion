@@ -202,6 +202,17 @@ def test_continuous_input_stream_opens_once_for_many_chunks(audio: AudioIO):
     assert capture.last_rms > 0.05
 
 
+def test_reset_stats_drops_idle_wake_history(audio: AudioIO):
+    capture = audio.start_capture(320)
+    for _ in range(12):
+        capture.read()
+    capture.reset_stats()
+    capture.read()
+    stats = capture.close()
+    assert stats.bytes == 640
+    assert stats.duration_s == pytest.approx(320 / 16000)
+
+
 def test_capture_close_is_idempotent_and_logs_summary(audio: AudioIO, caplog):
     caplog.set_level(logging.INFO, logger="tony.audio")
     capture = audio.start_capture(320)

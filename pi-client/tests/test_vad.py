@@ -24,3 +24,14 @@ def test_vad_stops_after_speech_then_silence():
 def test_chunk_rms_distinguishes_silence_and_tone():
     assert chunk_rms(_tone(40, 0.0)) < 0.001
     assert chunk_rms(_tone(40, 0.3)) > 0.05
+
+
+def test_vad_times_out_at_max_utterance():
+    vad = VoiceActivityDetector(silence_ms=200, min_speech_ms=100, max_utterance_ms=250)
+    decision = "continue"
+    for _ in range(8):
+        decision = vad.feed(_tone(50, 0.2))
+        if decision != "continue":
+            break
+    assert decision == "timeout"
+    assert vad.elapsed_ms >= 250

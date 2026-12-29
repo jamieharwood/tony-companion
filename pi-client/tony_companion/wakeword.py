@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
+from collections import deque
 from typing import Any
 
 import numpy as np
@@ -13,6 +15,7 @@ logger = logging.getLogger("tony.wakeword")
 
 WAKE_FRAME_SAMPLES = 1280  # 80 ms at 16 kHz
 WAKE_COOLDOWN_S = 0.8
+WAKE_PREROLL_MS = 800
 
 
 class WakeWordListener:
@@ -23,6 +26,7 @@ class WakeWordListener:
         threshold: float,
         inference_frames: int = 1,
         sample_rate: int = 16000,
+        preroll_ms: int = WAKE_PREROLL_MS,
         model: Any | None = None,
     ) -> None:
         self.enabled = enabled
@@ -30,6 +34,7 @@ class WakeWordListener:
         self.threshold = threshold
         self.inference_frames = max(1, int(inference_frames or 1))
         self.sample_rate = sample_rate
+        self.preroll_ms = max(0, int(preroll_ms))
         self._model = model
         self.available = model is not None
         self._audio: Any = None
@@ -40,6 +45,9 @@ class WakeWordListener:
         self._idle.set()
         self._detections: queue.Queue[float] = queue.Queue()
         self._hold_capture = False
+        self._preroll_lock = threading.Lock()
+        self._preroll: deque[bytes] = deque(maxlen=self._preroll_maxlen())
+        self._handoff_preroll = b""
         if model is not None:
             self.available = True
         elif enabled:
@@ -78,6 +86,7 @@ class WakeWordListener:
         self._stop.clear()
         self._paused.clear()
         self._hold_capture = False
+        self._clear_retained_audio()
         self._thread = threading.Thread(target=self._run, daemon=True, name="tony-wakeword")
         self._thread.start()
 
@@ -91,10 +100,12 @@ class WakeWordListener:
             thread.join(timeout=1.5)
         self._thread = None
         self._idle.set()
+        self._clear_retained_audio()
 
     def pause(self, *, release_mic: bool = False) -> None:
         self._paused.set()
         self._hold_capture = not release_mic
+        self._drop_live_preroll()
         self._idle.wait(timeout=2.0)
         if release_mic:
             self._release_mic()
@@ -115,6 +126,23 @@ class WakeWordListener:
             return False
         return True
 
+    def take_preroll(self) -> bytes:
+        with self._preroll_lock:
+            data = self._handoff_preroll
+            self._handoff_preroll = b""
+            if not data and self._preroll:
+                data = b"".join(self._preroll)
+            self._preroll.clear()
+            return data
+
+    def preroll_bytes(self) -> int:
+        with self._preroll_lock:
+            return sum(len(chunk) for chunk in self._preroll) + len(self._handoff_preroll)
+
+    def preroll_limit_bytes(self) -> int:
+        frames = self._preroll_maxlen() * WAKE_FRAME_SAMPLES
+        return frames * 2
+
     def heard(self, pcm16: bytes) -> bool:
         detected, _score = self._score_pcm(pcm16)
         return detected
@@ -124,6 +152,7 @@ class WakeWordListener:
         while not self._stop.is_set():
             if self._paused.is_set():
                 pending.clear()
+                self._drop_live_preroll()
                 if not self._hold_capture:
                     self._release_mic()
                 self._idle.set()
@@ -139,6 +168,7 @@ class WakeWordListener:
                 chunk = capture.read(WAKE_FRAME_SAMPLES)
                 if self._paused.is_set() or self._stop.is_set():
                     continue
+                self._remember_preroll(chunk)
                 pending.append(chunk)
                 if len(pending) < self.inference_frames:
                     continue
@@ -152,6 +182,7 @@ class WakeWordListener:
                     self.model_name,
                 )
                 if detected:
+                    self._snapshot_preroll()
                     self._reset_model()
                     self._hold_capture = True
                     self._paused.set()
@@ -204,6 +235,36 @@ class WakeWordListener:
             return False, 0.0
         score = max(float(value) for value in scores.values())
         return score >= self.threshold, score
+
+    def _preroll_maxlen(self) -> int:
+        if self.preroll_ms <= 0 or self.sample_rate <= 0:
+            return 1
+        frame_ms = (WAKE_FRAME_SAMPLES / float(self.sample_rate)) * 1000.0
+        if frame_ms <= 0:
+            return 1
+        return max(1, int(math.ceil(self.preroll_ms / frame_ms)))
+
+    def _remember_preroll(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        with self._preroll_lock:
+            if self._paused.is_set() or self._stop.is_set():
+                return
+            self._preroll.append(chunk)
+
+    def _snapshot_preroll(self) -> None:
+        with self._preroll_lock:
+            self._handoff_preroll = b"".join(self._preroll)
+            self._preroll.clear()
+
+    def _drop_live_preroll(self) -> None:
+        with self._preroll_lock:
+            self._preroll.clear()
+
+    def _clear_retained_audio(self) -> None:
+        with self._preroll_lock:
+            self._preroll.clear()
+            self._handoff_preroll = b""
 
     def _reset_model(self) -> None:
         reset = getattr(self._model, "reset", None)
