@@ -13,6 +13,7 @@ from tony_companion.ui.layout import (
     STYLE_RECT,
     TALK_RECT,
 )
+from tony_companion.ui.avatar_spec import NAME
 from tony_companion.ui.theme import MUTED, PANEL, PILL, SPEAKER_MUTED, TEXT
 
 
@@ -21,13 +22,13 @@ def _font(size: int) -> pygame.font.Font:
     return pygame.font.Font(path, size)
 
 
-def style_pill_label(style: str, assistant_name: str = "Tony") -> str:
+def style_pill_label(style: str, assistant_name: str = NAME) -> str:
     return assistant_name if style == "face" else "Orb"
 
 
 class Hud:
-    def __init__(self, assistant_name: str = "Tony") -> None:
-        self.assistant_name = assistant_name or "Tony"
+    def __init__(self, assistant_name: str = NAME) -> None:
+        self.assistant_name = assistant_name or NAME
         self.small = None
         self.medium = None
         self._text_cache: dict[tuple[int, str, tuple[int, int, int]], pygame.Surface] = {}

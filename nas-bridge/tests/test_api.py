@@ -40,7 +40,7 @@ def test_debug_console_is_served(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "Test Spoken Turn" in response.text
-    assert "Tony Voice Bridge" in response.text
+    assert "Jarvis Voice Bridge" in response.text
 
 
 def test_debug_console_uses_assistant_name_jarvis():

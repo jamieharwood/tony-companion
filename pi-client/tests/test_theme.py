@@ -20,7 +20,7 @@ TEAL_STATES = {
     "speaking": (126, 224, 129),
     "error": (255, 107, 107),
 }
-PURPLE_ACCENT = (168, 85, 247)  # #A855F7
+PURPLE_ACCENT = (169, 127, 255)  # #A97FFF
 OVERRIDE_ACCENT = (255, 0, 170)  # #FF00AA
 STATES = ("idle", "listening", "thinking", "speaking", "error")
 MOODS = ("neutral", "happy", "thinking", "alert")
@@ -41,23 +41,33 @@ def _count_matching_pixels(surface: pygame.Surface, predicate, step: int = 4) ->
     return hits
 
 
-def test_default_theme_matches_current_teal_palette(monkeypatch):
+def test_default_theme_matches_jarvis_purple_palette(monkeypatch):
     monkeypatch.delenv("AVATAR_THEME", raising=False)
     monkeypatch.delenv("AVATAR_ACCENT", raising=False)
     config = load_config(demo=True, fullscreen=False)
-    assert config.avatar_theme == "teal"
+    assert config.avatar_theme == "purple"
+    assert config.assistant_name == "Jarvis"
     assert config.avatar_accent == ""
+    assert theme.THEME_NAME == "purple"
+    assert theme.ACCENT == PURPLE_ACCENT
+    assert theme.FACE_BODY == PURPLE_ACCENT
+    assert theme.FACE_BODY != (255, 62, 81)
+    assert theme.mood_color("neutral") == PURPLE_ACCENT
+    assert theme.state_color("idle") == PURPLE_ACCENT
+
+
+def test_teal_theme_remains_available(monkeypatch):
+    monkeypatch.setenv("AVATAR_THEME", "teal")
+    monkeypatch.delenv("AVATAR_ACCENT", raising=False)
+    config = load_config(demo=True, fullscreen=False)
+    assert config.avatar_theme == "teal"
     assert theme.THEME_NAME == "teal"
     assert theme.ACCENT == TEAL_ACCENT
     assert theme.PILL_ACTIVE == (32, 92, 84)
     assert theme.CORAL == (255, 62, 81)
-    assert theme.CORAL_PINK == (255, 122, 148)
     assert theme.FACE_BODY == (255, 62, 81)
-    assert theme.FACE_HIGHLIGHT == (255, 122, 148)
     assert theme.MOOD_COLORS == TEAL_MOODS
     assert theme.STATE_COLORS == TEAL_STATES
-    assert theme.mood_color("neutral") == TEAL_ACCENT
-    assert theme.state_color("idle") == TEAL_ACCENT
 
 
 def test_purple_preset_uses_purple_idle_and_distinct_states(monkeypatch):
@@ -113,12 +123,12 @@ def test_invalid_hex_falls_back_to_theme_accent(monkeypatch):
     assert theme.STATE_COLORS == TEAL_STATES
 
 
-def test_unknown_theme_falls_back_to_teal(monkeypatch):
+def test_unknown_theme_falls_back_to_purple(monkeypatch):
     monkeypatch.setenv("AVATAR_THEME", "chartreuse")
     monkeypatch.delenv("AVATAR_ACCENT", raising=False)
     config = load_config(demo=True, fullscreen=False)
-    assert config.avatar_theme == "teal"
-    assert theme.ACCENT == TEAL_ACCENT
+    assert config.avatar_theme == "purple"
+    assert theme.ACCENT == PURPLE_ACCENT
 
 
 def test_purple_face_and_orb_render_smoke(pygame_display, monkeypatch):
@@ -153,3 +163,8 @@ def test_purple_face_and_orb_render_smoke(pygame_display, monkeypatch):
                 assert _count_matching_pixels(surface, is_purple_pixel) >= 12
                 # Status dot uses the theme accent.
                 assert surface.get_at((148, 32))[:3] == PURPLE_ACCENT
+                coral_hits = _count_matching_pixels(
+                    surface,
+                    lambda color: color[0] > 220 and 40 <= color[1] <= 90 and 60 <= color[2] <= 110,
+                )
+                assert coral_hits == 0

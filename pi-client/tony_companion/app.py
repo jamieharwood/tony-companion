@@ -44,7 +44,11 @@ class CompanionApp:
         self.envelope_started = 0.0
         self.running = True
         style = load_style(config.state_path, config.avatar_style)
-        self.scene = Scene(style, assistant_name=config.assistant_name)
+        self.scene = Scene(
+            style,
+            assistant_name=config.assistant_name,
+            animation_level=config.animation_level,
+        )
         self.audio = None if config.demo else AudioIO(
             sample_rate=config.sample_rate,
             input_device=config.audio_input_device,
@@ -166,7 +170,7 @@ class CompanionApp:
                 self._handle_reply(message)
 
     def update(self, dt: float) -> None:
-        self.scene.update(dt, state=self.state, amplitude=self.amplitude)
+        self.scene.update(dt, state=self.state, amplitude=self.amplitude, mood=self.mood)
         self.pump_bridge()
         self.poll_wake_word()
         if self.state == "speaking" and self.envelope:

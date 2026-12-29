@@ -14,23 +14,35 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import pygame  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from tony_companion.ui.scene import Scene  # noqa: E402
+from tony_companion.ui.theme import apply_theme  # noqa: E402
+
+PREVIEW_THEME = os.environ.get("AVATAR_THEME", "purple")
+PREVIEW_NAME = os.environ.get("ASSISTANT_NAME") or ("Jarvis" if PREVIEW_THEME == "purple" else "Tony")
 
 PREVIEWS = [
-    ("tony-idle.png", "face", "idle", "neutral", 0.0, 2.71, "Tap Talk or the avatar to speak with Tony."),
+    ("tony-idle.png", "face", "idle", "neutral", 0.0, 2.71, f"Tap Talk or the avatar to speak with {PREVIEW_NAME}."),
     ("tony-listening.png", "face", "listening", "neutral", 0.55, 0.22, "Listening…"),
-    ("tony-thinking.png", "face", "thinking", "thinking", 0.08, 0.42, "Tony is thinking…"),
+    ("tony-thinking.png", "face", "thinking", "thinking", 0.08, 0.42, f"{PREVIEW_NAME} is thinking…"),
     ("tony-speaking.png", "face", "speaking", "happy", 0.82, 1.18, "The desk lamp is on."),
     ("orb-listening.png", "orb", "listening", "neutral", 0.15, 1.35, "Listening…"),
-    ("orb-speaking.png", "orb", "speaking", "happy", 0.9, 1.35, "Hello from Tony."),
+    ("orb-speaking.png", "orb", "speaking", "happy", 0.9, 1.35, f"Hello from {PREVIEW_NAME}."),
 ]
 
 MOVE_SHOTS = (
-    ("hop", "idle", "neutral", 0.0, 2.71, False),
-    ("look", "idle", "neutral", 0.0, 5.85, False),
-    ("wink", "idle", "neutral", 0.0, 7.95, False),
+    ("slide", "idle", "neutral", 0.0, 7.2, False),
+    ("spin", "idle", "neutral", 0.0, 10.9, False),
+    ("flip", "idle", "neutral", 0.0, 14.3, False),
     ("speak", "speaking", "happy", 0.82, 1.18, False),
+)
+
+GIF_CLIPS = (
+    ("idle", "neutral", 0.0, 4.6, 16.0, False),
+    ("listening", "neutral", 0.45, 0.0, 1.4, True),
+    ("thinking", "thinking", 0.08, 0.0, 2.2, False),
+    ("speaking", "happy", 0.82, 0.0, 2.0, False),
 )
 
 
@@ -44,7 +56,7 @@ def _render_scene(
     recording: bool,
     speaker_muted: bool = False,
 ) -> pygame.Surface:
-    scene = Scene(style)
+    scene = Scene(style, assistant_name=PREVIEW_NAME)
     scene.time = when
     scene.face.time = when
     scene.face.state = state
@@ -66,6 +78,7 @@ def _render_scene(
 
 
 def render_all(destinations: list[Path]) -> list[Path]:
+    apply_theme(PREVIEW_THEME)
     pygame.init()
     pygame.display.set_mode((800, 480))
     written: list[Path] = []
@@ -83,7 +96,7 @@ def render_all(destinations: list[Path]) -> list[Path]:
         "neutral",
         0.0,
         2.71,
-        "Speaker muted. Tony still shows replies.",
+        f"Speaker muted. {PREVIEW_NAME} still shows replies.",
         False,
         speaker_muted=True,
     )
@@ -109,6 +122,56 @@ def render_all(destinations: list[Path]) -> list[Path]:
         path = dest / "tony-moves-sheet.png"
         pygame.image.save(sheet, str(path))
         written.append(path)
+
+    gif_frames: list[pygame.Surface] = []
+    dt = 1.0 / 15.0
+    for state, mood, amplitude, start, duration, recording in GIF_CLIPS:
+        scene = Scene("face", assistant_name=PREVIEW_NAME)
+        scene.face.state = state
+        scene.face.mood = mood
+        if state == "listening":
+            scene.face.impulse_age = 0.0
+        if mood == "happy" and state == "speaking":
+            scene.face.happy_flip_age = 0.0
+        steps = max(1, int(duration / dt))
+        for step in range(steps):
+            when = start + step * dt
+            scene.time = when
+            scene.face.time = when
+            scene.face.impulse_age = (0.0 + step * dt) if state == "listening" else 99.0
+            if mood == "happy" and state == "speaking":
+                scene.face.happy_flip_age = step * dt
+            surface = pygame.Surface((800, 480))
+            envelope = [0.15, 0.4, 0.75, 0.95, 0.6, 0.35, 0.8, 0.5, 0.25, 0.7] * 6
+            scene.render(
+                surface,
+                state=state,
+                mood=mood,
+                amplitude=amplitude,
+                envelope=envelope,
+                muted=False,
+                connected=True,
+                caption=state,
+                recording=recording,
+            )
+            gif_frames.append(surface.copy())
+    if gif_frames:
+        pil_frames = []
+        for frame in gif_frames:
+            raw = pygame.image.tostring(frame, "RGB")
+            pil_frames.append(Image.frombytes("RGB", frame.get_size(), raw))
+        for dest in destinations:
+            dest.mkdir(parents=True, exist_ok=True)
+            path = dest / "tony-lively-moves.gif"
+            pil_frames[0].save(
+                path,
+                save_all=True,
+                append_images=pil_frames[1:],
+                duration=int(dt * 1000),
+                loop=0,
+                optimize=True,
+            )
+            written.append(path)
 
     pygame.quit()
     return written

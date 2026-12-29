@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pygame
 
+from tony_companion.ui.avatar_spec import DEFAULT_ANIMATION_LEVEL, NAME
 from tony_companion.ui.face import FaceAvatar
 from tony_companion.ui.hud import Hud
 from tony_companion.ui.layout import HEIGHT, WIDTH
@@ -12,9 +13,14 @@ from tony_companion.ui.theme import BG, TONY_BLACK
 
 
 class Scene:
-    def __init__(self, style: str = "face", assistant_name: str = "Tony") -> None:
+    def __init__(
+        self,
+        style: str = "face",
+        assistant_name: str = NAME,
+        animation_level: str = DEFAULT_ANIMATION_LEVEL,
+    ) -> None:
         self.style = style if style in {"face", "orb"} else "face"
-        self.face = FaceAvatar()
+        self.face = FaceAvatar(animation_level=animation_level)
         self.orb = OrbAvatar()
         self.hud = Hud(assistant_name=assistant_name)
         self.crossfade = 1.0
@@ -34,9 +40,9 @@ class Scene:
         self.set_style("orb" if self.style == "face" else "face")
         return self.style
 
-    def update(self, dt: float, state: str = "idle", amplitude: float = 0.0) -> None:
+    def update(self, dt: float, state: str = "idle", amplitude: float = 0.0, mood: str = "neutral") -> None:
         self.time += dt
-        self.face.update(dt, state=state, amplitude=amplitude)
+        self.face.update(dt, state=state, amplitude=amplitude, mood=mood)
         if self.crossfade < 1.0:
             self.crossfade = min(1.0, self.crossfade + dt * 4.6)
 

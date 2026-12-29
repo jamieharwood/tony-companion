@@ -12,9 +12,9 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 @pytest.fixture(autouse=True)
 def _reset_avatar_theme():
-    apply_theme("teal")
+    apply_theme("purple")
     yield
-    apply_theme("teal")
+    apply_theme("purple")
 
 
 @pytest.fixture(scope="session")

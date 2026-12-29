@@ -77,9 +77,9 @@ def test_invalid_local_timezone_is_rejected(monkeypatch):
         load_settings()
 
 
-def test_assistant_name_defaults_to_tony(monkeypatch):
+def test_assistant_name_defaults_to_jarvis(monkeypatch):
     _clear_whisper_env(monkeypatch)
-    assert load_settings().assistant_name == "Tony"
+    assert load_settings().assistant_name == "Jarvis"
 
 
 def test_assistant_name_env_override(monkeypatch):

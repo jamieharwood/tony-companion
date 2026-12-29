@@ -14,6 +14,9 @@ SPEAKER_MUTE_RECT = (182, 416, 168, 50)
 STATUS_DOT = (148, 32, 8)
 AVATAR_CENTER = (400, 214)
 AVATAR_RADIUS = 142
+# Wider than the resting blob so taps still land while Tony slides or orbits.
+AVATAR_HIT_RX = 196
+AVATAR_HIT_RY = 142
 CAPTION_RECT = (24, 368, 752, 42)
 
 
@@ -37,6 +40,8 @@ def hit_test(x: int, y: int) -> str | None:
     if _inside(TALK_RECT, x, y):
         return "talk"
     cx, cy = AVATAR_CENTER
-    if (x - cx) ** 2 + (y - cy) ** 2 <= AVATAR_RADIUS ** 2:
+    dx = (x - cx) / AVATAR_HIT_RX
+    dy = (y - cy) / AVATAR_HIT_RY
+    if dx * dx + dy * dy <= 1.0:
         return "avatar"
     return None
