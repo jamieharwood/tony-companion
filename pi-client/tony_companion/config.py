@@ -77,6 +77,7 @@ class ClientConfig:
     wake_word_enabled: bool
     wake_word_model: str
     wake_word_threshold: float
+    wake_word_inference_frames: int
     fullscreen: bool
     avatar_style: str
     state_path: Path
@@ -127,6 +128,7 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         wake_word_enabled=_env_bool("WAKE_WORD_ENABLED", False),
         wake_word_model=_env("WAKE_WORD_MODEL", "hey_jarvis"),
         wake_word_threshold=_env_float("WAKE_WORD_THRESHOLD", 0.5),
+        wake_word_inference_frames=max(1, _env_int("WAKE_WORD_INFERENCE_FRAMES", 1)),
         fullscreen=resolved_fullscreen,
         avatar_style=style,
         state_path=default_state_path(),
