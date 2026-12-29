@@ -1,7 +1,8 @@
 import pygame
 
+from tony_companion.config import load_config
 from tony_companion.ui.face import BODY_CONTOUR, FaceAvatar, blink_amount, idle_look
-from tony_companion.ui.hud import style_pill_label
+from tony_companion.ui.hud import Hud, style_pill_label
 from tony_companion.ui.scene import Scene
 from tony_companion.ui.layout import SPEAKER_MUTE_RECT
 from tony_companion.ui.theme import CORAL, PILL, SPEAKER_MUTED
@@ -62,6 +63,37 @@ def test_tony_face_uses_chat_icon_coral(pygame_display):
     assert 44 <= len(BODY_CONTOUR) <= 56
     assert style_pill_label("face") == "Tony"
     assert style_pill_label("orb") == "Orb"
+
+
+def test_render_uses_assistant_name_jarvis(pygame_display, monkeypatch):
+    monkeypatch.setenv("ASSISTANT_NAME", "Jarvis")
+    config = load_config(demo=True, fullscreen=False)
+    assert config.assistant_name == "Jarvis"
+    assert style_pill_label("face", config.assistant_name) == "Jarvis"
+    assert style_pill_label("orb", config.assistant_name) == "Orb"
+
+    hud = Hud(assistant_name=config.assistant_name)
+    assert hud._default_caption("thinking", False) == "Jarvis is thinking…"
+    assert hud._default_caption("speaking", False) == "Jarvis is speaking…"
+    assert hud._default_caption("idle", False) == "Tap Talk or the avatar to speak with Jarvis."
+    assert hud._default_caption("listening", True) == "Listening…"
+
+    scene = Scene("face", assistant_name=config.assistant_name)
+    scene.time = 0.4
+    surface = pygame.Surface((800, 480))
+    scene.render(
+        surface,
+        state="idle",
+        mood="neutral",
+        amplitude=0.0,
+        envelope=[],
+        muted=False,
+        connected=True,
+        caption="",
+        recording=False,
+    )
+    assert scene.hud.assistant_name == "Jarvis"
+    assert surface.get_size() == (800, 480)
 
 
 def test_tony_blink_and_look_are_smooth():

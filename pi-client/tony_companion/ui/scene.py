@@ -12,11 +12,11 @@ from tony_companion.ui.theme import BG, TONY_BLACK
 
 
 class Scene:
-    def __init__(self, style: str = "face") -> None:
+    def __init__(self, style: str = "face", assistant_name: str = "Tony") -> None:
         self.style = style if style in {"face", "orb"} else "face"
         self.face = FaceAvatar()
         self.orb = OrbAvatar()
-        self.hud = Hud()
+        self.hud = Hud(assistant_name=assistant_name)
         self.crossfade = 1.0
         self.previous_style = self.style
         self.time = 0.0

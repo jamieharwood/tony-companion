@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
 import logging
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.audio import decode_wav_bytes, pcm16_from_wav_bytes, rms_envelope
@@ -95,7 +96,11 @@ def create_app(
         await asyncio.to_thread(_preload_engines, settings, stt_engine, tts_engine)
         yield
 
-    app = FastAPI(title="Tony Desk Companion Bridge", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(
+        title=f"{settings.assistant_name} Desk Companion Bridge",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
     app.state.settings = settings
     app.state.stt = stt_engine
     app.state.tts = tts_engine
@@ -125,8 +130,10 @@ def create_app(
         }
 
     @app.get("/")
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    async def index() -> HTMLResponse:
+        page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        page = page.replace("{{ASSISTANT_NAME}}", html.escape(settings.assistant_name))
+        return HTMLResponse(page)
 
     @app.get("/api/turns")
     async def recent_turns() -> dict[str, Any]:
@@ -329,12 +336,16 @@ def create_app(
 
                 webhook_response = await poster(settings, request_id, transcript)
                 if webhook_response is not None and webhook_response.status_code >= 400:
-                    raise RuntimeError(f"Tony webhook returned HTTP {webhook_response.status_code}")
+                    raise RuntimeError(
+                        f"{settings.assistant_name} webhook returned HTTP {webhook_response.status_code}"
+                    )
 
                 try:
                     reply_payload = await asyncio.wait_for(future, timeout=settings.reply_timeout_seconds)
                 except asyncio.TimeoutError as exc:
-                    raise TimeoutError("Timed out waiting for Tony's reply") from exc
+                    raise TimeoutError(
+                        f"Timed out waiting for {settings.assistant_name}'s reply"
+                    ) from exc
 
                 reply_text = str(reply_payload["reply"])
                 mood = str(reply_payload.get("mood") or "neutral")
