@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from tony_companion.ui.theme import apply_theme, parse_hex_color, resolve_theme_name
+
 
 def _load_dotenv() -> None:
     try:
@@ -87,6 +89,8 @@ class ClientConfig:
     display_rotation: str = "auto"
     demo: bool = False
     assistant_name: str = "Tony"
+    avatar_theme: str = "teal"
+    avatar_accent: str = ""
 
     def websocket_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -111,6 +115,9 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
     if style not in {"face", "orb"}:
         style = "face"
     resolved_fullscreen = _env_bool("FULLSCREEN", True) if fullscreen is None else fullscreen
+    avatar_theme = resolve_theme_name(_env("AVATAR_THEME", "teal"))
+    avatar_accent = _env("AVATAR_ACCENT")
+    apply_theme(avatar_theme, avatar_accent or None)
     return ClientConfig(
         ws_url=_env("TONY_WS_URL", "ws://192.168.86.101:3016/ws"),
         cf_access_client_id=_env("CF_ACCESS_CLIENT_ID"),
@@ -138,4 +145,6 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         display_rotation=_env("DISPLAY_ROTATION", "auto") or "auto",
         demo=demo,
         assistant_name=_env("ASSISTANT_NAME", "Tony") or "Tony",
+        avatar_theme=avatar_theme,
+        avatar_accent=avatar_accent if parse_hex_color(avatar_accent) is not None else "",
     )

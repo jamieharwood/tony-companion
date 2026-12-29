@@ -49,7 +49,7 @@ class OrbAvatar:
             pygame.draw.circle(surface, (12, 18, 26), (cx, cy), max(8, core - 12))
 
         if state == "error":
-            pygame.draw.circle(surface, (255, 107, 107), (cx, cy), 136, 4)
+            pygame.draw.circle(surface, state_color("error"), (cx, cy), 136, 4)
 
     def _draw_arcs(
         self,
