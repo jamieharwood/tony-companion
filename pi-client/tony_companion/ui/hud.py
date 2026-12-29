@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pygame
 
+from tony_companion.ui import theme
 from tony_companion.ui.layout import (
     CAPTION_RECT,
     MUTE_RECT,
@@ -12,7 +13,7 @@ from tony_companion.ui.layout import (
     STYLE_RECT,
     TALK_RECT,
 )
-from tony_companion.ui.theme import ACCENT, MUTED, PANEL, PILL, PILL_ACTIVE, SPEAKER_MUTED, TEXT, state_color
+from tony_companion.ui.theme import MUTED, PANEL, PILL, SPEAKER_MUTED, TEXT
 
 
 def _font(size: int) -> pygame.font.Font:
@@ -64,7 +65,7 @@ class Hud:
         assert self.small is not None and self.medium is not None
         self._pill(surface, MUTE_RECT, "Mic muted" if muted else "Mic on", active=muted)
         self._pill(surface, STYLE_RECT, style_pill_label(style, self.assistant_name), active=True)
-        color = ACCENT if connected else (255, 107, 107)
+        color = theme.ACCENT if connected else theme.state_color("error")
         pygame.draw.circle(surface, color, (STATUS_DOT[0], STATUS_DOT[1]), STATUS_DOT[2])
         status = self._text(self.small, "Online" if connected else "Offline", MUTED)
         surface.blit(status, (164, 22))
@@ -93,7 +94,7 @@ class Hud:
         if cached is None:
             box = pygame.Rect(*rect)
             cached = pygame.Surface((box.w, box.h), pygame.SRCALPHA)
-            pygame.draw.rect(cached, PILL_ACTIVE if active else PILL, cached.get_rect(), border_radius=16)
+            pygame.draw.rect(cached, theme.PILL_ACTIVE if active else PILL, cached.get_rect(), border_radius=16)
             text = self._text(self.small, label, TEXT)
             cached.blit(text, text.get_rect(center=cached.get_rect().center))
             self._pill_cache[key] = cached
@@ -107,7 +108,7 @@ class Hud:
         if cached is None:
             talk_rect = pygame.Rect(*TALK_RECT)
             cached = pygame.Surface((talk_rect.w, talk_rect.h), pygame.SRCALPHA)
-            talk_color = state_color("listening") if recording else PILL_ACTIVE
+            talk_color = theme.state_color("listening") if recording else theme.PILL_ACTIVE
             pygame.draw.rect(cached, talk_color, cached.get_rect(), border_radius=18)
             talk_text = self._text(self.medium, label, TEXT)
             cached.blit(talk_text, talk_text.get_rect(center=cached.get_rect().center))

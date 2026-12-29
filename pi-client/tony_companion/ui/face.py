@@ -7,8 +7,9 @@ import math
 import pygame
 import pygame.gfxdraw
 
+from tony_companion.ui import theme
 from tony_companion.ui.layout import AVATAR_CENTER
-from tony_companion.ui.theme import CORAL, CORAL_PINK, EYE_BLACK
+from tony_companion.ui.theme import EYE_BLACK
 
 # 48-point contour traced from Tony's chat icon (centroid origin).
 BODY_CONTOUR: tuple[tuple[float, float], ...] = (
@@ -369,6 +370,8 @@ class FaceAvatar:
         self.impulse_age = 99.0
         self._glow_coral: pygame.Surface | None = None
         self._glow_pink: pygame.Surface | None = None
+        self._glow_body: tuple[int, int, int] | None = None
+        self._glow_highlight: tuple[int, int, int] | None = None
         self._fx: pygame.Surface | None = None
 
     def update(self, dt: float, state: str = "idle", amplitude: float = 0.0) -> None:
@@ -381,9 +384,16 @@ class FaceAvatar:
             self.impulse_age += dt
 
     def _glows(self) -> tuple[pygame.Surface, pygame.Surface]:
-        if self._glow_coral is None or self._glow_pink is None:
-            self._glow_coral = _bake_glow(CORAL)
-            self._glow_pink = _bake_glow(CORAL_PINK)
+        if (
+            self._glow_coral is None
+            or self._glow_pink is None
+            or self._glow_body != theme.FACE_BODY
+            or self._glow_highlight != theme.FACE_HIGHLIGHT
+        ):
+            self._glow_coral = _bake_glow(theme.FACE_BODY)
+            self._glow_pink = _bake_glow(theme.FACE_HIGHLIGHT)
+            self._glow_body = theme.FACE_BODY
+            self._glow_highlight = theme.FACE_HIGHLIGHT
         return self._glow_coral, self._glow_pink
 
     def draw(
@@ -404,7 +414,7 @@ class FaceAvatar:
         cy = AVATAR_CENTER[1] + float(pose["y"])
         self._draw_backdrop(surface, cx, cy, state, mood, amplitude, t)
         body = self._body_points(cx, cy, pose)
-        _fill_polygon(surface, CORAL, body)
+        _fill_polygon(surface, theme.FACE_BODY, body)
         self._draw_eyes(surface, cx, cy, pose, state, mood)
         if state == "thinking":
             self._draw_thinking_dots(surface, cx, cy, t)
@@ -462,14 +472,14 @@ class FaceAvatar:
                 phase = (t * speed + i * 0.33) % 1.0
                 radius = int(78 + phase * (92 + 28 * amp))
                 alpha = int((170 + 50 * amp) * (1.0 - phase))
-                pygame.draw.circle(fx, (*CORAL_PINK, alpha), (fx_cx, fx_cy), radius, 3)
+                pygame.draw.circle(fx, (*theme.FACE_HIGHLIGHT, alpha), (fx_cx, fx_cy), radius, 3)
 
         if state == "speaking":
             pulse = 112 + 22 * amp + 6 * math.sin(t * 14.0)
-            pygame.draw.circle(fx, (*CORAL, 100), (fx_cx, fx_cy), int(pulse), 3)
+            pygame.draw.circle(fx, theme.FACE_BODY_A100, (fx_cx, fx_cy), int(pulse), 3)
 
         if mood == "happy" and state == "speaking":
-            pygame.draw.circle(fx, (*CORAL_PINK, 36), (fx_cx, fx_cy), 138)
+            pygame.draw.circle(fx, theme.FACE_HIGHLIGHT_A36, (fx_cx, fx_cy), 138)
 
         surface.blit(fx, fx.get_rect(center=(int(cx), int(cy))))
 
@@ -538,8 +548,8 @@ class FaceAvatar:
             x = int(cx + 10 + math.cos(angle) * 30)
             y = int(origin_y + math.sin(angle) * 12)
             radius = int(4 + 4 * depth)
-            color = (255, 236, 240) if i == 1 else CORAL
-            pygame.draw.circle(surface, (*CORAL, int(50 + 50 * depth)), (x, y), radius + 3)
+            color = theme.FACE_DOT if i == 1 else theme.FACE_BODY
+            pygame.draw.circle(surface, (*theme.FACE_BODY, int(50 + 50 * depth)), (x, y), radius + 3)
             pygame.draw.circle(surface, color, (x, y), radius)
 
     def _draw_voice_bars(
@@ -563,7 +573,7 @@ class FaceAvatar:
             wobble = 0.62 + 0.38 * math.sin(t * 16.0 + i * 0.85)
             height = 6 + (0.2 + sample) * 26 * wobble + amplitude * 14
             x = int(start_x + i * spacing)
-            color = CORAL if i % 2 == 0 else CORAL_PINK
+            color = theme.FACE_BODY if i % 2 == 0 else theme.FACE_HIGHLIGHT
             pygame.draw.line(surface, color, (x, int(cy - height / 2)), (x, int(cy + height / 2)), 3)
             pygame.draw.circle(surface, color, (x, int(cy - height / 2)), 2)
             pygame.draw.circle(surface, color, (x, int(cy + height / 2)), 2)

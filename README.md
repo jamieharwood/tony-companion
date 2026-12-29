@@ -6,6 +6,8 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
 
 The displayed assistant name defaults to `Tony`. Set `ASSISTANT_NAME` on both the Pi client and the NAS bridge to rebrand user-visible strings (for example `Jarvis`) without code edits. Package names, services, paths, and `TONY_*` env var prefixes stay unchanged.
 
+Avatar and HUD colours default to the current teal look (`AVATAR_THEME=teal`). Set `AVATAR_THEME=purple` for a Jarvis-style purple orb and HUD, with distinct listening, thinking, speaking, alert, and error colours. Optional `AVATAR_ACCENT=#RRGGBB` overrides the idle/neutral accent; invalid hex values fall back to the theme accent.
+
 ## Architecture
 
 ```
@@ -174,7 +176,7 @@ sudo reboot
 
 The HyperPixel 4.0 KMSDRM mode is natively **480×800 portrait**. `DISPLAY_ROTATION=auto` (the default) rotates the 800×480 UI by 90° when the native width is smaller than the height, and remaps Goodix touch coordinates with the inverse transform. Override with `0`, `90`, `180`, or `270` if the panel is mounted differently.
 
-After reboot, edit `pi-client/.env` (copied from `.env.example`) and start. Set `ASSISTANT_NAME` there if the HUD should show a name other than `Tony`:
+After reboot, edit `pi-client/.env` (copied from `.env.example`) and start. Set `ASSISTANT_NAME` there if the HUD should show a name other than `Tony`. For a purple Jarvis desk, also set `AVATAR_THEME=purple` (and optionally `AVATAR_STYLE=orb`):
 
 ```bash
 sudo systemctl start tony-companion.service
@@ -193,7 +195,8 @@ python3 -m tony_companion --windowed --demo
 - Wake-word detection is ignored while recording, waiting for a reply, speaking (including streamed TTS chunks), and for a short cooldown after playback so Tony does not trigger himself.
 - `AVATAR_FPS` defaults to `30` on the Pi 3 so the panel stays cooler and audio/touch stay snappy. Set `AVATAR_FPS=60` if you want the older frame rate.
 - Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The face-style pill label is `ASSISTANT_NAME` (default **Tony**). The default face style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
-- Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot is green when the bridge WebSocket is up.
+- `AVATAR_THEME=teal` keeps the current teal HUD and orb, and the coral face. `AVATAR_THEME=purple` switches idle/neutral glows, the orb, the face body, and HUD accents to purple (`#A855F7`) while keeping listening, thinking, speaking, alert, and error colours distinct. `AVATAR_ACCENT=#RRGGBB` overrides that idle accent; a bad hex value is ignored.
+- Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot uses the theme accent when the bridge WebSocket is up.
 - Bottom **Mute** sits beside **Talk**. It mutes the speaker with `wpctl set-mute @DEFAULT_AUDIO_SINK@`, stops any playing reply, and skips incoming audio while still showing Tony’s caption. The button reads **Muted** with a coral highlight while the speaker is muted.
 - The bottom caption bar shows the transcript and Tony’s reply.
 

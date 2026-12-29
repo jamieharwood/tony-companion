@@ -5,7 +5,7 @@ from tony_companion.ui.face import BODY_CONTOUR, FaceAvatar, blink_amount, idle_
 from tony_companion.ui.hud import Hud, style_pill_label
 from tony_companion.ui.scene import Scene
 from tony_companion.ui.layout import SPEAKER_MUTE_RECT
-from tony_companion.ui.theme import CORAL, PILL, SPEAKER_MUTED
+from tony_companion.ui.theme import CORAL, PILL, SPEAKER_MUTED, apply_theme
 
 STATES = ("idle", "listening", "thinking", "speaking", "error")
 STYLES = ("face", "orb")
@@ -38,6 +38,7 @@ def test_face_and_orb_render_all_states(pygame_display):
 
 
 def test_tony_face_uses_chat_icon_coral(pygame_display):
+    apply_theme("teal")
     scene = Scene("face")
     scene.time = 0.4
     surface = pygame.Surface((800, 480))
