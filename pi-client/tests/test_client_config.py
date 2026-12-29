@@ -7,6 +7,10 @@ _CLIENT_ENV = (
     "AVATAR_FPS",
     "TARGET_FPS",
     "VAD_SILENCE_MS",
+    "WAKE_WORD_ENABLED",
+    "WAKE_WORD_MODEL",
+    "WAKE_WORD_THRESHOLD",
+    "WAKE_WORD_INFERENCE_FRAMES",
 )
 
 
@@ -50,3 +54,25 @@ def test_vad_silence_ms_env_override(monkeypatch):
     _clear_client_env(monkeypatch)
     monkeypatch.setenv("VAD_SILENCE_MS", "900")
     assert load_config(demo=True, fullscreen=False).vad_silence_ms == 900
+
+
+def test_wake_word_defaults(monkeypatch):
+    _clear_client_env(monkeypatch)
+    config = load_config(demo=True, fullscreen=False)
+    assert config.wake_word_enabled is False
+    assert config.wake_word_model == "hey_jarvis"
+    assert config.wake_word_threshold == 0.5
+    assert config.wake_word_inference_frames == 1
+
+
+def test_wake_word_env_overrides(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("WAKE_WORD_ENABLED", "true")
+    monkeypatch.setenv("WAKE_WORD_MODEL", "/opt/tony/hey_tony.onnx")
+    monkeypatch.setenv("WAKE_WORD_THRESHOLD", "0.7")
+    monkeypatch.setenv("WAKE_WORD_INFERENCE_FRAMES", "2")
+    config = load_config(demo=True, fullscreen=False)
+    assert config.wake_word_enabled is True
+    assert config.wake_word_model == "/opt/tony/hey_tony.onnx"
+    assert config.wake_word_threshold == 0.7
+    assert config.wake_word_inference_frames == 2

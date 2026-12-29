@@ -23,7 +23,7 @@ from tony_companion.ui.display import (
 from tony_companion.ui.layout import HEIGHT, WIDTH, hit_test
 from tony_companion.ui.scene import Scene
 from tony_companion.vad import VoiceActivityDetector
-from tony_companion.wakeword import WakeWordListener
+from tony_companion.wakeword import WAKE_COOLDOWN_S, WakeWordListener
 from tony_companion.ws_client import BridgeClient
 
 logger = logging.getLogger("tony.client")
@@ -62,6 +62,8 @@ class CompanionApp:
             enabled=config.wake_word_enabled and not config.demo,
             model_name=config.wake_word_model,
             threshold=config.wake_word_threshold,
+            inference_frames=config.wake_word_inference_frames,
+            sample_rate=config.sample_rate,
         )
         self.bridge = None if config.demo else BridgeClient(config.ws_url, config.websocket_headers())
         self._record_thread: threading.Thread | None = None
@@ -72,10 +74,12 @@ class CompanionApp:
         self._speech_final = False
         self._speech_lock = threading.Lock()
         self._speech_generation = 0
+        self._wake_cooldown_until = 0.0
 
     def start_recording(self) -> None:
         if self.muted or self.recording or self.state in {"thinking", "speaking"}:
             return
+        self._pause_wake_word(release_mic=False)
         self.recording = True
         self.state = "listening"
         self.caption = "Listening…"
@@ -128,6 +132,7 @@ class CompanionApp:
             self.muted = not self.muted
             if self.muted and self.recording:
                 self.stop_recording(send=False)
+            self._sync_wake_word()
         elif target == "speaker_mute":
             self.toggle_speaker_mute()
         elif target == "style":
@@ -163,6 +168,7 @@ class CompanionApp:
     def update(self, dt: float) -> None:
         self.scene.update(dt, state=self.state, amplitude=self.amplitude)
         self.pump_bridge()
+        self.poll_wake_word()
         if self.state == "speaking" and self.envelope:
             elapsed = time.monotonic() - self.envelope_started
             index = int(elapsed * 30)
@@ -192,9 +198,11 @@ class CompanionApp:
         frames = max(160, self.config.sample_rate // 20)
         capture = None
         try:
-            capture = self.audio.start_capture(frames)
+            capture = self.audio.active_capture() if hasattr(self.audio, "active_capture") else None
+            if capture is None:
+                capture = self.audio.start_capture(frames)
             while self.recording and self.running:
-                chunk = capture.read()
+                chunk = capture.read(frames)
                 self._chunks.append(chunk)
                 self.amplitude = min(1.0, max(0.0, capture.last_rms))
                 if self.bridge:
@@ -206,10 +214,10 @@ class CompanionApp:
         except Exception:
             logger.exception("Capture loop failed")
         finally:
-            if capture is not None:
-                capture.close()
-            elif self.audio is not None:
+            if self.audio is not None:
                 self.audio.stop_capture()
+            elif capture is not None:
+                capture.close()
 
     def _speech_active(self) -> bool:
         with self._speech_lock:
@@ -316,6 +324,7 @@ class CompanionApp:
             self._speech_final = False
         self.state = "idle"
         self.amplitude = 0.0
+        self._wake_cooldown_until = time.monotonic() + WAKE_COOLDOWN_S
         if not self.caption:
             self.caption = ""
 
@@ -360,6 +369,7 @@ class CompanionApp:
         )
         if self.bridge:
             self.bridge.start()
+        self.start_wake_word()
         try:
             while self.running:
                 clock.tick(self.config.target_fps)
@@ -384,24 +394,52 @@ class CompanionApp:
                         nx, ny = finger_to_native(event.x, event.y, native_width, native_height)
                         lx, ly = native_to_logical(nx, ny, native_width, native_height, rotation)
                         self.handle_tap(lx, ly)
-                if (
-                    self.wake.available
-                    and not self.muted
-                    and not self.recording
-                    and self.state == "idle"
-                    and self.audio
-                ):
-                    chunk = self.audio.record_chunk(self.config.sample_rate // 10)
-                    if self.wake.heard(chunk):
-                        self.start_recording()
                 self.update(dt)
                 self.render(canvas)
                 self._present(screen, canvas, rotation)
                 pygame.display.flip()
         finally:
+            self.stop_wake_word()
             if self.bridge:
                 self.bridge.stop()
             pygame.quit()
+
+    def start_wake_word(self) -> None:
+        if self.audio is None or not self.wake.available:
+            return
+        self.wake.start(self.audio)
+        self._sync_wake_word()
+
+    def stop_wake_word(self) -> None:
+        self.wake.stop()
+
+    def poll_wake_word(self) -> None:
+        detected = False
+        while self.wake.poll_detection():
+            detected = True
+        if detected and self._can_accept_wake():
+            self.start_recording()
+            return
+        self._sync_wake_word()
+
+    def _can_accept_wake(self) -> bool:
+        if not self.wake.available or self.muted or self.recording or self.audio is None:
+            return False
+        if self.state != "idle" or self._speech_active():
+            return False
+        return time.monotonic() >= self._wake_cooldown_until
+
+    def _pause_wake_word(self, *, release_mic: bool) -> None:
+        if self.wake.available:
+            self.wake.pause(release_mic=release_mic)
+
+    def _sync_wake_word(self) -> None:
+        if not self.wake.available or self.audio is None:
+            return
+        if self._can_accept_wake():
+            self.wake.resume()
+            return
+        self._pause_wake_word(release_mic=not self.recording)
 
     def _present(self, screen, canvas, rotation: int) -> None:
         if rotation == 0:

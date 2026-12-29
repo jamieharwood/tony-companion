@@ -22,7 +22,7 @@ This repository is public. Copy `.env.example` files to `.env` and keep real web
                                                                                nas-bridge synthesizes speech
 ```
 
-1. The Pi captures 16 kHz mono PCM after a tap-to-talk (or optional wake word) and streams it to `nas-bridge`.
+1. The Pi captures 16 kHz mono PCM after a tap-to-talk or optional wake word and streams it to `nas-bridge`. Wake-word listening uses the same continuous `arecord` / PipeWire capture path as Talk, on a background thread, so the 30 FPS avatar loop is not blocked.
 2. The bridge transcribes with `faster-whisper`, sets the avatar to `thinking`, and checks the local fast-path. Simple time/date questions, and optional read-only Home Assistant status queries, are answered immediately. Everything else is POSTed as `{"request_id","transcript","timestamp"}` to `TONY_WEBHOOK_URL` with `Authorization: Bearer <TONY_WEBHOOK_SECRET>` and `X-Hub-Signature-256`.
 3. Tony’s routine POSTs `{"request_id","reply","mood"}` to `POST /api/reply`.
 4. The bridge speaks the reply with Piper, builds a 30 Hz RMS envelope, and pushes audio to the Pi. Multi-sentence replies are split on sentence boundaries and streamed one chunk at a time so the first sentence can start while later sentences are still synthesizing. The Piper voice stays resident in memory (`PIPER_VOICE`, typically `en_GB-alba-medium` or `en_GB-alan-medium`).
@@ -178,7 +178,8 @@ python3 -m tony_companion --windowed --demo
 
 ### Touchscreen
 
-- Tap the avatar or **Talk** to start recording. Silence auto-stops via RMS VAD (`VAD_SILENCE_MS`, default `1400`); tap again to send immediately.
+- Tap the avatar or **Talk** to start recording. With `WAKE_WORD_ENABLED=true`, saying the wake phrase also starts the same turn. Silence auto-stops via RMS VAD (`VAD_SILENCE_MS`, default `1400`); tap again to send immediately.
+- Wake-word detection is ignored while recording, waiting for a reply, speaking (including streamed TTS chunks), and for a short cooldown after playback so Tony does not trigger himself.
 - `AVATAR_FPS` defaults to `30` on the Pi 3 so the panel stays cooler and audio/touch stay snappy. Set `AVATAR_FPS=60` if you want the older frame rate.
 - Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The default Tony style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
 - Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot is green when the bridge WebSocket is up.
@@ -220,6 +221,31 @@ The script scans for `CA Essential SP` by default, pairs/trusts/connects, select
 
 If USB is later plugged in and switched to USB, the client prefers USB on the next device refresh.
 
+## Wake word (optional)
+
+The Pi 3 image in this project uses Python 3.13, where `tflite-runtime` is unavailable. Install ONNX inference and openWakeWord without its default TFLite dependency:
+
+```bash
+cd pi-client
+.venv/bin/pip install onnxruntime
+.venv/bin/pip install openwakeword --no-deps
+.venv/bin/python -c "import openwakeword; openwakeword.utils.download_models()"
+```
+
+Then in `pi-client/.env`:
+
+```bash
+WAKE_WORD_ENABLED=true
+WAKE_WORD_MODEL=hey_jarvis
+# or a custom model:
+# WAKE_WORD_MODEL=/home/pi/models/hey_tony.onnx
+WAKE_WORD_THRESHOLD=0.5
+WAKE_WORD_INFERENCE_FRAMES=1
+AUDIO_INPUT_DEVICE=pipewire
+```
+
+The listener loads models with `inference_framework='onnx'`, captures continuous 16 kHz mono PCM, and scores 80 ms (1280-sample) frames off the UI thread. Set `WAKE_WORD_INFERENCE_FRAMES=2` if the Pi 3 needs less CPU. Leave `WAKE_WORD_ENABLED=false` to keep tap-to-talk only.
+
 ## Tests
 
 ```bash
@@ -250,7 +276,7 @@ Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png
 | Piper preload 404 after changing `PIPER_VOICE` | Use a standard id such as `en_GB-alba-medium`. The download URL is derived from that name. Set `PIPER_VOICE_BASE_URL` only for a custom mirror. |
 | Webhook never returns | Confirm Tony POSTs `/api/reply` with the same `request_id`. Watch the debug console pending turns. |
 | `401` on `/api/reply` | `BRIDGE_CALLBACK_TOKEN` is set; send `Authorization: Bearer …`. |
-| Wake word ignored | Install `openwakeword` or leave `WAKE_WORD_ENABLED=false` and use tap-to-talk. |
+| Wake word ignored | On Pi Python 3.13 install `onnxruntime` and `openwakeword --no-deps`, download models, set `WAKE_WORD_ENABLED=true`, and keep `AUDIO_INPUT_DEVICE=pipewire`. Leave wake word off to use tap-to-talk. Raise `WAKE_WORD_THRESHOLD` if Tony triggers itself; lower it if speech is missed. |
 | Service dies with `status=11/SEGV` after recording | PipeWire + PortAudio can crash on `Pa_CloseStream`. Leave `AUDIO_CAPTURE_BACKEND=auto` so Linux capture uses `arecord -D pipewire` (or another named ALSA device) instead of a continuous `sounddevice.InputStream`. |
 | Models re-download | Keep the `nas-bridge/data/models` volume mounted at `/app/models`. |
 

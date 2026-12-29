@@ -231,6 +231,10 @@ class ContinuousCapture:
         self._peak = 0
         self._open()
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def _open(self) -> None:
         backend = normalize_capture_backend(getattr(self._audio, "capture_backend", "auto"))
         if backend == "sounddevice":
@@ -484,13 +488,22 @@ class AudioIO:
         self._capture: ContinuousCapture | None = None
         self._capture_lock = threading.Lock()
 
+    def active_capture(self) -> ContinuousCapture | None:
+        with self._capture_lock:
+            capture = self._capture
+            if capture is None or capture.closed:
+                return None
+            return capture
+
     def refresh_devices(self) -> None:
         self.input_device, self.output_device = resolve_devices(
             self.input_device_pref, self.output_device_pref
         )
 
-    def start_capture(self, chunk_frames: int) -> ContinuousCapture:
+    def start_capture(self, chunk_frames: int, *, reuse: bool = False) -> ContinuousCapture:
         with self._capture_lock:
+            if reuse and self._capture is not None and not self._capture.closed:
+                return self._capture
             if self._capture is not None:
                 self._capture.close()
             capture = ContinuousCapture(self, chunk_frames)
