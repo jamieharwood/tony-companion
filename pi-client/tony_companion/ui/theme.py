@@ -9,6 +9,16 @@ from __future__ import annotations
 import os
 from typing import TypedDict
 
+from tony_companion.ui.avatar_spec import (
+    BODY_COLOR,
+    DEFAULT_THEME,
+    DOT_COLOR,
+    HIGHLIGHT_COLOR,
+    PILL_ACTIVE as JARVIS_PILL_ACTIVE,
+    PURPLE_MOODS,
+    PURPLE_STATES,
+)
+
 Color = tuple[int, int, int]
 
 
@@ -42,7 +52,7 @@ FACE_HIGHLIGHT: Color = CORAL_PINK
 FACE_DOT: Color = (255, 236, 240)
 FACE_BODY_A100: tuple[int, int, int, int] = (*CORAL, 100)
 FACE_HIGHLIGHT_A36: tuple[int, int, int, int] = (*CORAL_PINK, 36)
-THEME_NAME = "teal"
+THEME_NAME = DEFAULT_THEME
 
 MOOD_COLORS: dict[str, Color] = {
     "neutral": (94, 224, 197),
@@ -81,24 +91,13 @@ _TEAL: ThemePreset = {
 }
 
 _PURPLE: ThemePreset = {
-    "accent": (168, 85, 247),  # #A855F7
-    "pill_active": (88, 28, 135),  # #581C87
-    "face_body": (168, 85, 247),
-    "face_highlight": (216, 180, 254),  # #D8B4FE
-    "face_dot": (245, 232, 255),
-    "moods": {
-        "neutral": (168, 85, 247),
-        "happy": (216, 180, 254),
-        "thinking": (251, 191, 36),
-        "alert": (251, 113, 133),
-    },
-    "states": {
-        "idle": (168, 85, 247),
-        "listening": (96, 165, 250),
-        "thinking": (251, 191, 36),
-        "speaking": (232, 121, 249),
-        "error": (251, 113, 133),
-    },
+    "accent": BODY_COLOR,
+    "pill_active": JARVIS_PILL_ACTIVE,
+    "face_body": BODY_COLOR,
+    "face_highlight": HIGHLIGHT_COLOR,
+    "face_dot": DOT_COLOR,
+    "moods": dict(PURPLE_MOODS),
+    "states": dict(PURPLE_STATES),
 }
 
 _PRESETS: dict[str, ThemePreset] = {
@@ -120,9 +119,9 @@ def parse_hex_color(value: str | None) -> Color | None:
 
 
 def resolve_theme_name(name: str | None) -> str:
-    key = (name or "teal").strip().lower() or "teal"
+    key = (name or DEFAULT_THEME).strip().lower() or DEFAULT_THEME
     if key not in _PRESETS:
-        return "teal"
+        return DEFAULT_THEME
     return key
 
 
@@ -144,7 +143,7 @@ def _darken(color: Color, factor: float) -> Color:
     )
 
 
-def apply_theme(name: str | None = "teal", accent: str | None = None) -> str:
+def apply_theme(name: str | None = DEFAULT_THEME, accent: str | None = None) -> str:
     """Install a named palette, optionally overriding the idle/HUD accent."""
     global ACCENT, PILL_ACTIVE, FACE_BODY, FACE_HIGHLIGHT, FACE_DOT
     global FACE_BODY_A100, FACE_HIGHLIGHT_A36, THEME_NAME
@@ -185,7 +184,7 @@ def apply_theme(name: str | None = "teal", accent: str | None = None) -> str:
 
 
 def apply_from_env() -> str:
-    return apply_theme(os.environ.get("AVATAR_THEME", "teal"), os.environ.get("AVATAR_ACCENT"))
+    return apply_theme(os.environ.get("AVATAR_THEME", DEFAULT_THEME), os.environ.get("AVATAR_ACCENT"))
 
 
 def mood_color(mood: str) -> Color:

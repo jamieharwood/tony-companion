@@ -11,6 +11,8 @@ def test_hit_testing_covers_touch_targets():
     assert hit_test(720, 30) == "style"
     assert hit_test(*_center(TALK_RECT)) == "talk"
     assert hit_test(400, 214) == "avatar"
+    assert hit_test(250, 214) == "avatar"
+    assert hit_test(550, 214) == "avatar"
     assert hit_test(10, 470) is None
 
 

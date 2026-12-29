@@ -1,12 +1,12 @@
 # Tony Desk Companion
 
-Tony is a desk-side voice companion: a Raspberry Pi 3B with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to Tony through a webhook routine; Tony’s spoken reply comes back over a callback, then the Pi animates a 30 FPS coral Tony avatar (or the Sci-Fi Orb) on the 800×480 panel.
+Jarvis is a desk-side voice companion: a Raspberry Pi with a Pimoroni HyperPixel 4.0″ touchscreen talks to a Docker voice bridge on the Storenator NAS. Speech goes to the assistant through a webhook routine; the spoken reply comes back over a callback, then the Pi animates a 30 FPS purple Jarvis avatar (or the Sci-Fi Orb) on the 800×480 panel. The canonical avatar definition is in [`docs/avatar/JARVIS_AVATAR.md`](docs/avatar/JARVIS_AVATAR.md).
 
 This repository is public. Copy `.env.example` files to `.env` and keep real webhook secrets, Cloudflare Access tokens, and tunnel credentials out of git.
 
-The displayed assistant name defaults to `Tony`. Set `ASSISTANT_NAME` on both the Pi client and the NAS bridge to rebrand user-visible strings (for example `Jarvis`) without code edits. Package names, services, paths, and `TONY_*` env var prefixes stay unchanged.
+The displayed assistant name defaults to `Jarvis`. Set `ASSISTANT_NAME` on both the Pi client and the NAS bridge to rebrand user-visible strings without code edits. Package names, services, paths, and `TONY_*` env var prefixes stay unchanged.
 
-Avatar and HUD colours default to the current teal look (`AVATAR_THEME=teal`). Set `AVATAR_THEME=purple` for a Jarvis-style purple orb and HUD, with distinct listening, thinking, speaking, alert, and error colours. Optional `AVATAR_ACCENT=#RRGGBB` overrides the idle/neutral accent; invalid hex values fall back to the theme accent.
+Avatar and HUD colours default to the Jarvis purple look (`AVATAR_THEME=purple`, body `#A97FFF`). Set `AVATAR_THEME=teal` for the older teal HUD and coral face. Optional `AVATAR_ACCENT=#RRGGBB` overrides the idle/neutral accent; invalid hex values fall back to the theme accent. See [`docs/avatar/JARVIS_AVATAR.md`](docs/avatar/JARVIS_AVATAR.md) for the shape, colours, and motion spec.
 
 ## Architecture
 
@@ -40,7 +40,8 @@ Cloudflare Tunnel publishes the bridge as `https://tony-voice.greenlarma.com` be
 | --- | --- |
 | `nas-bridge/` | Python 3.11 FastAPI bridge, Dockerfile, Compose files |
 | `pi-client/` | Lightweight Pygame client, Pi setup scripts |
-| `docs/previews/` | 800×480 Tony/Orb screenshots |
+| `docs/avatar/` | Jarvis reference image, design spec, purple motion sheet and GIF |
+| `docs/previews/` | 800×480 Jarvis/Orb screenshots |
 
 ## NAS bridge (Storenator)
 
@@ -52,7 +53,7 @@ The NAS Docker builder is the classic builder. The Dockerfile avoids BuildKit-on
 cd nas-bridge
 cp .env.example .env
 # Edit .env: set TONY_WEBHOOK_URL and TONY_WEBHOOK_SECRET.
-# Optionally set ASSISTANT_NAME (default Tony) for the debug console and messages.
+# Optionally set ASSISTANT_NAME (default Jarvis) for the debug console and messages.
 # Leave BRIDGE_CALLBACK_TOKEN empty or set a long random value.
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3016/health
@@ -68,7 +69,7 @@ Open `http://192.168.86.101:3016/` for the dark debug console: connection counts
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `ASSISTANT_NAME` | `Tony` | User-visible name in the debug console title, prompts, and timeout/error messages |
+| `ASSISTANT_NAME` | `Jarvis` | User-visible name in the debug console title, prompts, and timeout/error messages |
 | `TONY_WEBHOOK_URL` | _(required)_ | Outbound webhook URL that receives `{"request_id","transcript","timestamp"}` |
 | `TONY_WEBHOOK_SECRET` | _(required)_ | Shared secret sent as `Authorization: Bearer …` and used for `X-Hub-Signature-256` |
 
@@ -176,7 +177,7 @@ sudo reboot
 
 The HyperPixel 4.0 KMSDRM mode is natively **480×800 portrait**. `DISPLAY_ROTATION=auto` (the default) rotates the 800×480 UI by 90° when the native width is smaller than the height, and remaps Goodix touch coordinates with the inverse transform. Override with `0`, `90`, `180`, or `270` if the panel is mounted differently.
 
-After reboot, edit `pi-client/.env` (copied from `.env.example`) and start. Set `ASSISTANT_NAME` there if the HUD should show a name other than `Tony`. For a purple Jarvis desk, also set `AVATAR_THEME=purple` (and optionally `AVATAR_STYLE=orb`):
+After reboot, edit `pi-client/.env` (copied from `.env.example`) and start. A fresh install already uses `ASSISTANT_NAME=Jarvis` and `AVATAR_THEME=purple`. Set those values if the HUD should show a different name or the optional teal look:
 
 ```bash
 sudo systemctl start tony-companion.service
@@ -193,9 +194,9 @@ python3 -m tony_companion --windowed --demo
 
 - Tap the avatar or **Talk** to start recording. With `WAKE_WORD_ENABLED=true`, saying the wake phrase also starts the same turn. Silence auto-stops via RMS VAD (`VAD_SILENCE_MS`, default `1400`); tap again to send immediately.
 - Wake-word detection is ignored while recording, waiting for a reply, speaking (including streamed TTS chunks), and for a short cooldown after playback so Tony does not trigger himself.
-- `AVATAR_FPS` defaults to `30` on the Pi 3 so the panel stays cooler and audio/touch stay snappy. Set `AVATAR_FPS=60` if you want the older frame rate.
-- Top-right pill switches **Tony** / **Orb** with a short crossfade and remembers the choice. The face-style pill label is `ASSISTANT_NAME` (default **Tony**). The default face style is the coral chat-icon blob with snappy idle hops, look-arounds, winks, listening perk-up, thinking tilts, and amplitude-driven speaking.
-- `AVATAR_THEME=teal` keeps the current teal HUD and orb, and the coral face. `AVATAR_THEME=purple` switches idle/neutral glows, the orb, the face body, and HUD accents to purple (`#A855F7`) while keeping listening, thinking, speaking, alert, and error colours distinct. `AVATAR_ACCENT=#RRGGBB` overrides that idle accent; a bad hex value is ignored.
+- `AVATAR_FPS` defaults to `30` so the current Pi 3 stays cool and audio/touch stay snappy. After the Pi 5 swap, `AVATAR_FPS=60` is a good match for the richer motion.
+- Top-right pill switches **Jarvis** / **Orb** with a short crossfade and remembers the choice. The face-style pill label is `ASSISTANT_NAME` (default **Jarvis**). The default face style is the purple `#A97FFF` blob from [`docs/avatar/JARVIS_AVATAR.md`](docs/avatar/JARVIS_AVATAR.md), with lively motion: idle left-to-right slides and sway, periodic spins and flips, a wake/listen spin, thinking orbits, speech-timed pulses, and a happy bounce/flip. `ANIMATION_LEVEL=rich` is the default for the Pi 5 and adds motion trails plus spark accents. Until Arc moves off the Pi 3, set `ANIMATION_LEVEL=pi3` if the panel stutters; that keeps the same tricks without the extra effects. `calm` keeps smaller hops and tilts; `off` freezes travel and keeps blinks.
+- `AVATAR_THEME=purple` is the default and paints idle/neutral glows, the orb, the face body, and HUD accents purple (`#A97FFF`). `AVATAR_THEME=teal` keeps the optional teal HUD and coral face. Listening, thinking, speaking, alert, and error colours stay distinct. `AVATAR_ACCENT=#RRGGBB` overrides the idle accent; a bad hex value is ignored.
 - Top-left pill mutes the mic (`Mic on` / `Mic muted`). The status dot uses the theme accent when the bridge WebSocket is up.
 - Bottom **Mute** sits beside **Talk**. It mutes the speaker with `wpctl set-mute @DEFAULT_AUDIO_SINK@`, stops any playing reply, and skips incoming audio while still showing Tony’s caption. The button reads **Muted** with a coral highlight while the speaker is muted.
 - The bottom caption bar shows the transcript and Tony’s reply.
@@ -269,7 +270,7 @@ SDL_VIDEODRIVER=dummy python3 -m pytest
 python3 pi-client/scripts/render_previews.py
 ```
 
-Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`, `tony-moves-sheet.png`) and `/opt/cursor/artifacts/`.
+Preview images are written to `docs/previews/` (`tony-idle.png`, `tony-muted.png`, `tony-listening.png`, `tony-thinking.png`, `tony-speaking.png`, `tony-moves-sheet.png`, `tony-lively-moves.gif`) and `/opt/cursor/artifacts/`.
 
 ## Troubleshooting
 

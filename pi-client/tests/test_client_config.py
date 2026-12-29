@@ -14,6 +14,7 @@ _CLIENT_ENV = (
     "ASSISTANT_NAME",
     "AVATAR_THEME",
     "AVATAR_ACCENT",
+    "ANIMATION_LEVEL",
 )
 
 
@@ -81,10 +82,10 @@ def test_wake_word_env_overrides(monkeypatch):
     assert config.wake_word_inference_frames == 2
 
 
-def test_assistant_name_defaults_to_tony(monkeypatch):
+def test_assistant_name_defaults_to_jarvis(monkeypatch):
     _clear_client_env(monkeypatch)
     config = load_config(demo=True, fullscreen=False)
-    assert config.assistant_name == "Tony"
+    assert config.assistant_name == "Jarvis"
 
 
 def test_assistant_name_env_override(monkeypatch):
@@ -93,7 +94,24 @@ def test_assistant_name_env_override(monkeypatch):
     assert load_config(demo=True, fullscreen=False).assistant_name == "Jarvis"
 
 
-def test_blank_assistant_name_falls_back_to_tony(monkeypatch):
+def test_blank_assistant_name_falls_back_to_jarvis(monkeypatch):
     _clear_client_env(monkeypatch)
     monkeypatch.setenv("ASSISTANT_NAME", "   ")
-    assert load_config(demo=True, fullscreen=False).assistant_name == "Tony"
+    assert load_config(demo=True, fullscreen=False).assistant_name == "Jarvis"
+
+
+def test_animation_level_defaults_to_rich(monkeypatch):
+    _clear_client_env(monkeypatch)
+    assert load_config(demo=True, fullscreen=False).animation_level == "rich"
+
+
+def test_animation_level_env_override(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("ANIMATION_LEVEL", "pi3")
+    assert load_config(demo=True, fullscreen=False).animation_level == "pi3"
+    monkeypatch.setenv("ANIMATION_LEVEL", "calm")
+    assert load_config(demo=True, fullscreen=False).animation_level == "calm"
+    monkeypatch.setenv("ANIMATION_LEVEL", "off")
+    assert load_config(demo=True, fullscreen=False).animation_level == "off"
+    monkeypatch.setenv("ANIMATION_LEVEL", "lively")
+    assert load_config(demo=True, fullscreen=False).animation_level == "rich"

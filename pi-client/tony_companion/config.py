@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from tony_companion.ui.avatar_spec import DEFAULT_ANIMATION_LEVEL, DEFAULT_THEME, NAME
+from tony_companion.ui.face import resolve_animation_level
 from tony_companion.ui.theme import apply_theme, parse_hex_color, resolve_theme_name
 
 
@@ -88,9 +90,10 @@ class ClientConfig:
     target_fps: int
     display_rotation: str = "auto"
     demo: bool = False
-    assistant_name: str = "Tony"
-    avatar_theme: str = "teal"
+    assistant_name: str = NAME
+    avatar_theme: str = DEFAULT_THEME
     avatar_accent: str = ""
+    animation_level: str = "rich"
 
     def websocket_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -115,8 +118,9 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
     if style not in {"face", "orb"}:
         style = "face"
     resolved_fullscreen = _env_bool("FULLSCREEN", True) if fullscreen is None else fullscreen
-    avatar_theme = resolve_theme_name(_env("AVATAR_THEME", "teal"))
+    avatar_theme = resolve_theme_name(_env("AVATAR_THEME", DEFAULT_THEME))
     avatar_accent = _env("AVATAR_ACCENT")
+    animation_level = resolve_animation_level(_env("ANIMATION_LEVEL", DEFAULT_ANIMATION_LEVEL))
     apply_theme(avatar_theme, avatar_accent or None)
     return ClientConfig(
         ws_url=_env("TONY_WS_URL", "ws://192.168.86.101:3016/ws"),
@@ -144,7 +148,8 @@ def load_config(*, demo: bool = False, fullscreen: bool | None = None) -> Client
         target_fps=_avatar_fps(),
         display_rotation=_env("DISPLAY_ROTATION", "auto") or "auto",
         demo=demo,
-        assistant_name=_env("ASSISTANT_NAME", "Tony") or "Tony",
+        assistant_name=_env("ASSISTANT_NAME", NAME) or NAME,
         avatar_theme=avatar_theme,
         avatar_accent=avatar_accent if parse_hex_color(avatar_accent) is not None else "",
+        animation_level=animation_level,
     )
