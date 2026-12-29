@@ -28,7 +28,7 @@ class FakeSTT(STTEngine):
 
     name = "fake"
 
-    def __init__(self, transcript: str = "Hello Tony, this is a test.") -> None:
+    def __init__(self, transcript: str = "Hello, this is a test.") -> None:
         self.transcript = transcript
         self.calls: list[tuple[int, int]] = []
         self.preload_calls = 0

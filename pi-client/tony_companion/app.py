@@ -44,7 +44,7 @@ class CompanionApp:
         self.envelope_started = 0.0
         self.running = True
         style = load_style(config.state_path, config.avatar_style)
-        self.scene = Scene(style)
+        self.scene = Scene(style, assistant_name=config.assistant_name)
         self.audio = None if config.demo else AudioIO(
             sample_rate=config.sample_rate,
             input_device=config.audio_input_device,
@@ -98,7 +98,7 @@ class CompanionApp:
             if send:
                 self.bridge.send_json({"type": "end_utterance"})
                 self.state = "thinking"
-                self.caption = "Tony is thinking…"
+                self.caption = f"{self.config.assistant_name} is thinking…"
             else:
                 self.bridge.send_json({"type": "cancel"})
                 self.state = "idle"
@@ -321,14 +321,14 @@ class CompanionApp:
 
     def _demo_reply(self) -> None:
         self.state = "thinking"
-        self.caption = "Tony is thinking…"
+        self.caption = f"{self.config.assistant_name} is thinking…"
 
         def finish() -> None:
             time.sleep(0.6)
             envelope = [0.2, 0.6, 0.9, 0.5, 0.8, 0.3, 0.7, 0.4] * 8
             self._handle_reply(
                 {
-                    "text": "Hello from Tony. The desk companion is ready.",
+                    "text": f"Hello from {self.config.assistant_name}. The desk companion is ready.",
                     "mood": "happy",
                     "envelope": envelope,
                     "audio_b64": "",
@@ -340,7 +340,7 @@ class CompanionApp:
     def run(self) -> None:
         flags = pygame.FULLSCREEN if self.config.fullscreen and not self.config.demo else 0
         pygame.init()
-        pygame.display.set_caption("Tony Desk Companion")
+        pygame.display.set_caption(f"{self.config.assistant_name} Desk Companion")
         if flags:
             screen = pygame.display.set_mode((0, 0), flags)
         else:
@@ -412,7 +412,8 @@ class CompanionApp:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Tony Desk Companion Pi client")
+    assistant_name = load_config(demo=True, fullscreen=False).assistant_name
+    parser = argparse.ArgumentParser(description=f"{assistant_name} Desk Companion Pi client")
     parser.add_argument("--fullscreen", action="store_true", help="Fullscreen 800×480 (default on Pi)")
     parser.add_argument("--windowed", action="store_true", help="Windowed desktop preview")
     parser.add_argument("--demo", action="store_true", help="Run without mic, speaker, or bridge")

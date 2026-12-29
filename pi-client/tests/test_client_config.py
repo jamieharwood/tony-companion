@@ -7,6 +7,7 @@ _CLIENT_ENV = (
     "AVATAR_FPS",
     "TARGET_FPS",
     "VAD_SILENCE_MS",
+    "ASSISTANT_NAME",
 )
 
 
@@ -50,3 +51,21 @@ def test_vad_silence_ms_env_override(monkeypatch):
     _clear_client_env(monkeypatch)
     monkeypatch.setenv("VAD_SILENCE_MS", "900")
     assert load_config(demo=True, fullscreen=False).vad_silence_ms == 900
+
+
+def test_assistant_name_defaults_to_tony(monkeypatch):
+    _clear_client_env(monkeypatch)
+    config = load_config(demo=True, fullscreen=False)
+    assert config.assistant_name == "Tony"
+
+
+def test_assistant_name_env_override(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("ASSISTANT_NAME", "Jarvis")
+    assert load_config(demo=True, fullscreen=False).assistant_name == "Jarvis"
+
+
+def test_blank_assistant_name_falls_back_to_tony(monkeypatch):
+    _clear_client_env(monkeypatch)
+    monkeypatch.setenv("ASSISTANT_NAME", "   ")
+    assert load_config(demo=True, fullscreen=False).assistant_name == "Tony"

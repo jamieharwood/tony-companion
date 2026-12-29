@@ -20,12 +20,13 @@ def _font(size: int) -> pygame.font.Font:
     return pygame.font.Font(path, size)
 
 
-def style_pill_label(style: str) -> str:
-    return "Tony" if style == "face" else "Orb"
+def style_pill_label(style: str, assistant_name: str = "Tony") -> str:
+    return assistant_name if style == "face" else "Orb"
 
 
 class Hud:
-    def __init__(self) -> None:
+    def __init__(self, assistant_name: str = "Tony") -> None:
+        self.assistant_name = assistant_name or "Tony"
         self.small = None
         self.medium = None
         self._text_cache: dict[tuple[int, str, tuple[int, int, int]], pygame.Surface] = {}
@@ -62,7 +63,7 @@ class Hud:
         self.ensure_fonts()
         assert self.small is not None and self.medium is not None
         self._pill(surface, MUTE_RECT, "Mic muted" if muted else "Mic on", active=muted)
-        self._pill(surface, STYLE_RECT, style_pill_label(style), active=True)
+        self._pill(surface, STYLE_RECT, style_pill_label(style, self.assistant_name), active=True)
         color = ACCENT if connected else (255, 107, 107)
         pygame.draw.circle(surface, color, (STATUS_DOT[0], STATUS_DOT[1]), STATUS_DOT[2])
         status = self._text(self.small, "Online" if connected else "Offline", MUTED)
@@ -131,9 +132,9 @@ class Hud:
         if recording or state == "listening":
             return "Listening…"
         if state == "thinking":
-            return "Tony is thinking…"
+            return f"{self.assistant_name} is thinking…"
         if state == "speaking":
-            return "Tony is speaking…"
+            return f"{self.assistant_name} is speaking…"
         if state == "error":
             return "Something went wrong. Tap Talk to retry."
-        return "Tap Talk or the avatar to speak with Tony."
+        return f"Tap Talk or the avatar to speak with {self.assistant_name}."
